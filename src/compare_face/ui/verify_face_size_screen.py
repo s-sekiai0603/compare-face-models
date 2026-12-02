@@ -19,6 +19,7 @@ from ..core.common.settings import (
 from ..core.features import visible_extractors
 from ..core.landmarks import ALIGNERS
 from ..core.report.verify_face_size import ANGLE_AVERAGE, ANGLE_OPTIONS, OUTPUT_MODES, needs_gallery
+from .extract_analysis_screen import ExtractAnalysisScreen
 from .report_worker import VerifyFaceSizeWorker
 from .widgets import DropLineEdit, GateFilterRow, WeightsGuard, add_model_box, add_path_row, checked_name, fixed_label
 
@@ -88,7 +89,18 @@ class VerifyFaceSizeScreen(QWidget):
         # 比較対象フォルダ（誤識別となる画像の枚数レポートで、指定した追跡ID以外を非対象者として比べる）
         self.gallery_edit = QLineEdit(self.settings["gallery_dir"])
         self.gallery_edit.setReadOnly(True)
-        add_path_row(root, "比較対象フォルダ:", self.gallery_edit, self._pick_gallery)
+        gallery_row = QHBoxLayout()
+        gallery_row.addWidget(fixed_label("比較対象フォルダ:"))
+        gallery_row.addWidget(self.gallery_edit, 1)
+        btn_gallery = QPushButton("参照...")
+        btn_gallery.clicked.connect(self._pick_gallery)
+        gallery_row.addWidget(btn_gallery)
+        btn_analyze = QPushButton("分析")
+        btn_analyze.setToolTip("比較対象フォルダの抽出履歴と、指定した顔の高さ以上の画像の数を確認する（抽出画像分析画面）")
+        btn_analyze.clicked.connect(self._open_analysis)
+        gallery_row.addWidget(btn_analyze)
+        root.addLayout(gallery_row)
+        self._analysis: ExtractAnalysisScreen | None = None
         # カメラ設定フォルダ（射影変換設定抽出画面の出力先。<カメラID>.json）。指定するとレポートの「距離」を算出する
         self.camera_edit = QLineEdit(self.settings["camera_dir"])
         self.camera_edit.setReadOnly(True)
@@ -174,6 +186,16 @@ class VerifyFaceSizeScreen(QWidget):
         d = QFileDialog.getExistingDirectory(self, "比較対象フォルダを選択", self.gallery_edit.text())
         if d:
             self.gallery_edit.setText(d)
+
+    def _open_analysis(self) -> None:
+        d = self.gallery_edit.text().strip()
+        if not d or not Path(d).is_dir():
+            QMessageBox.warning(self, "顔サイズ別精度検証", "比較対象フォルダを指定してください。")
+            return
+        gate: dict = {}
+        self.gate_row.save_to(gate)  # 画面の現在の採用基準を初期値にする
+        self._analysis = ExtractAnalysisScreen(d, gate)
+        self._analysis.show()
 
     def _pick_camera(self) -> None:
         d = QFileDialog.getExistingDirectory(self, "カメラ設定フォルダを選択（射影変換設定抽出画面の出力先）", self.camera_edit.text())
