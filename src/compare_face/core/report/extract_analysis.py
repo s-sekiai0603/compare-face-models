@@ -45,6 +45,82 @@ def _entry_of(im: dict, track_dir: Path) -> GalleryEntry:
         crop_min_side=im.get("crop_min_side"), shoulder_reverse=_shoulder_reverse(im), invalid=bool(im.get("invalid", False)))
 
 
+MAX_BODY_IMAGES = 3  # 画像一覧に出す外見画像の最大数（大きい順）
+
+
+@dataclass
+class TrackRow:
+    """画像一覧の 1 行 = 1 追跡ID。"""
+    camera_id: str
+    video_file: str
+    track_id: str
+    first_ts: str             # 顔画像・外見画像のファイル名のタイムスタンプで一番早いもの（無ければ ""）
+    first_seconds: float      # first_ts の時刻(秒)。読めなければ inf（並び順の最後）
+    track_dir: Path
+    faces: list[Path] = field(default_factory=list)   # 顔画像（全て、時刻順）
+    bodies: list[Path] = field(default_factory=list)  # 外見画像（json の大きさの大きい順に最大 MAX_BODY_IMAGES）
+
+
+def _ts_seconds(ts: str) -> float:
+    from .gallery import _TS_RE
+    from datetime import datetime
+    m = _TS_RE.match(ts)
+    if m:
+        try:
+            dt = datetime.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S")
+            return dt.timestamp() + (int(m.group(3)) / 1000 if m.group(3) else 0.0)
+        except ValueError:
+            pass
+    return float("inf")
+
+
+def _bbox_area(im: dict) -> float:
+    try:
+        b = im.get("bbox_xyxy")
+        return max(0.0, float(b[2]) - float(b[0])) * max(0.0, float(b[3]) - float(b[1]))
+    except (TypeError, ValueError, IndexError):
+        return 0.0
+
+
+def list_tracks(gallery_dir: Path) -> list[TrackRow]:
+    """比較対象フォルダ配下の追跡ID（<追跡ID>.json があるフォルダ）を 1 件ずつ返す（対象フォルダは summarize_face_height と同じ）。
+    顔画像は追跡IDフォルダ直下の *_face.jpg 全て、外見画像は json の images のうち切り出し枠（bbox_xyxy）の面積が大きい順に最大 MAX_BODY_IMAGES 件。"""
+    gallery_dir = Path(gallery_dir)
+    rows: list[TrackRow] = []
+    for jp in sorted(gallery_dir.rglob("*.json")):
+        track_dir = jp.parent
+        if jp.stem != track_dir.name or in_query_sets_dir(jp, gallery_dir) or in_excluded_dir(jp, gallery_dir):
+            continue
+        video_dir = track_dir.parent
+        camera_dir = video_dir.parent
+        if camera_dir == video_dir:
+            continue
+        try:
+            data = json.loads(jp.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        faces = sorted(track_dir.glob("*_face.jpg"), key=lambda p: p.name)
+        bodies_all = []
+        for im in data.get("images", []):
+            if not isinstance(im, dict) or not im.get("file_body"):
+                continue
+            p = track_dir / im["file_body"]
+            if p.is_file():
+                bodies_all.append((_bbox_area(im), p))
+        bodies_all.sort(key=lambda t: -t[0])
+        bodies = [p for _, p in bodies_all[:MAX_BODY_IMAGES]]
+        tss = [p.name.rsplit("_", 1)[0] for p in faces]
+        tss += [p.name.rsplit("_", 1)[0] for _, p in bodies_all]
+        first_ts = min(tss, key=_ts_seconds, default="")
+        rows.append(TrackRow(
+            camera_id=camera_dir.name, video_file=data.get("video_file") or video_dir.name, track_id=track_dir.name,
+            first_ts=first_ts, first_seconds=_ts_seconds(first_ts) if first_ts else float("inf"),
+            track_dir=track_dir, faces=faces, bodies=bodies))
+    return rows
+
+
 def summarize_face_height(gallery_dir: Path, min_face_height: float, gate_filter: GateFilter | None = None) -> Summary:
     """追跡IDごとの json の images から、顔の高さ（face_height、無ければ face_bbox_xyxy の高さ）が min_face_height 以上の画像を数える。
     gate_filter（顔の採用基準）を渡すと、基準に外れた画像と無効画像（invalid）を除いてから数える（追跡IDの数は絞り込みに関係なく全体の数）。
