@@ -9,7 +9,8 @@ from PySide6.QtWidgets import (
     QApplication, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from ..core.report.extract_analysis import DEFAULT_MIN_FACE_HEIGHT, load_history, summarize_face_height
+from ..core.report.extract_analysis import DEFAULT_MIN_FACE_HEIGHT, list_tracks, load_history, summarize_face_height
+from .extract_image_list_screen import ImageListScreen
 from .widgets import CopyTable, GateFilterRow, fixed_label, table_to_tsv
 
 TITLE = "抽出画像分析"
@@ -39,6 +40,7 @@ class ExtractAnalysisScreen(QWidget):
         self.setWindowFlag(Qt.Window, True)
         self.resize(900, 760)
         self.gallery_dir = Path(gallery_dir)
+        self._tracks: list = []
 
         root = QVBoxLayout(self)
         title = QLabel(TITLE)
@@ -77,6 +79,10 @@ class ExtractAnalysisScreen(QWidget):
         self.btn_copy = QPushButton("結果をコピー")
         self.btn_copy.clicked.connect(self._copy)
         hrow.addWidget(self.btn_copy)
+        self.btn_list = QPushButton("画像一覧表示")
+        self.btn_list.setEnabled(False)  # 集計後に活性にする
+        self.btn_list.clicked.connect(self._show_list)
+        hrow.addWidget(self.btn_list)
         hrow.addStretch()
         root.addLayout(hrow)
 
@@ -107,6 +113,7 @@ class ExtractAnalysisScreen(QWidget):
         QApplication.processEvents()
         try:
             res = summarize_face_height(self.gallery_dir, float(self.height_spin.value()), self.gate_row.value())
+            self._tracks = list_tracks(self.gallery_dir)  # 画像一覧は集計した時点の追跡IDを表示する
         except Exception as e:
             self.status.setText("失敗しました")
             QMessageBox.critical(self, TITLE, f"エラーが発生しました:\n{type(e).__name__}: {e}")
@@ -116,7 +123,12 @@ class ExtractAnalysisScreen(QWidget):
         rows = [["全体", res.total.tracks, res.total.tracks_over, res.total.images_over]]
         rows += [[f"カメラ {name}", c.tracks, c.tracks_over, c.images_over] for name, c in res.cameras.items()]
         _fill(self.result_table, rows)
+        self.btn_list.setEnabled(True)
         self.status.setText(f"集計しました（顔の採用基準: {self.gate_row.value().describe()} / 顔の高さ {self.height_spin.value()} px 以上）")
+
+    def _show_list(self) -> None:
+        self._list_screen = ImageListScreen(self._tracks, str(self.gallery_dir))
+        self._list_screen.show()
 
     def _copy(self) -> None:
         QApplication.clipboard().setText(table_to_tsv(self.result_table, selected_only=False))
