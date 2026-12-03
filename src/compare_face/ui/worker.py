@@ -16,8 +16,9 @@ class ExtractWorker(QThread):
 
     def __init__(self, videos: list[VideoInfo], output_root: Path, interval_sec: float,
                  estimate_foot: bool = False, fisheye_correct: bool = False, camera_dir: str = "",
-                 inputs: dict | None = None):
+                 inputs: dict | None = None, min_face_height: float | None = None):
         super().__init__()
+        self.min_face_height = min_face_height
         self.fisheye_correct = fisheye_correct
         self.camera_dir = camera_dir
         self.inputs = inputs
@@ -36,7 +37,8 @@ class ExtractWorker(QThread):
                 self.videos, self.output_root, self.interval_sec,
                 status=self.status.emit, progress=self.progress.emit, is_cancelled=lambda: self._cancel,
                 estimate_foot=self.estimate_foot, fisheye_correct=self.fisheye_correct,
-                camera_dir=self.camera_dir, inputs=self.inputs)
+                camera_dir=self.camera_dir, inputs=self.inputs,
+                min_face_height=self.min_face_height)
             self.done.emit(results, str(run_dir), self._cancel)
         except Exception as e:
             self.failed.emit(str(e))

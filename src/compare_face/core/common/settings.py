@@ -13,6 +13,8 @@ DEFAULTS = {
     "output_root": "",
     "interval_sec": DEFAULT_INTERVAL_SEC,
     "estimate_foot": False,          # 抽出: 足首が取れない場合は足元を動きから推測する
+    "extract_min_face_height_on": False,  # 抽出: 顔の高さ条件を有効にする
+    "extract_min_face_height": 40,   # 抽出: 顔の高さ(px)。有効時、これ未満の顔は抽出しない
     "fisheye_correct": False,        # 抽出: 映像のフレームを魚眼補正してから処理する
     "extract_camera_dir": "",        # 抽出: カメラ設定フォルダ（<カメラID>.json。魚眼補正に使う）
     "report_mode": "顔画像指定",
@@ -219,4 +221,49 @@ def load_camera_projection_settings(path: Path = CAMERA_PROJECTION_SETTINGS_PATH
 
 
 def save_camera_projection_settings(settings: dict, path: Path = CAMERA_PROJECTION_SETTINGS_PATH) -> None:
+    save_settings(settings, path)
+
+
+# ---- 類似確率パラメータ算出画面・類似確率レポート出力画面の設定（画面専用のファイル。入力内容を保存して次回起動時に復元する） ----
+SIMILARITY_PARAM_SETTINGS_PATH = PROJECT_ROOT / "similarity_param_screen_setting.json"
+SIMILARITY_PARAM_DEFAULTS = {
+    "gallery_dir": "",        # 比較対象フォルダ
+    "groups_text": "",        # 同一人物の追跡ID情報（1 行 1 名）
+    "auto_prior": True,       # 事前確率を「同一：別人の組合せ数比」にする
+    "prior": 0.5,
+}
+SIMILARITY_REPORT_SETTINGS_PATH = PROJECT_ROOT / "similarity_report_screen_setting.json"
+SIMILARITY_REPORT_DEFAULTS = {
+    "gallery_dir": "",        # 比較対象フォルダ
+    "source_mode": "track",   # track（比較元 = 追跡ID）/ image（比較元 = 顔画像）
+    "source_track": "",       # 比較元の追跡ID（カメラID|動画ファイル|追跡ID）
+    "source_image": "",       # 比較元の顔画像
+    "same_line": "",          # 比較元が画像のときの、同一人物となるはずの追跡ID（1 行）
+}
+
+
+def _load_defaults(path: Path, defaults: dict) -> dict:
+    data = dict(defaults)
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            data.update({k: loaded[k] for k in data if k in loaded})
+    except (OSError, ValueError):
+        pass
+    return data
+
+
+def load_similarity_param_settings(path: Path = SIMILARITY_PARAM_SETTINGS_PATH) -> dict:
+    return _load_defaults(path, SIMILARITY_PARAM_DEFAULTS)
+
+
+def save_similarity_param_settings(settings: dict, path: Path = SIMILARITY_PARAM_SETTINGS_PATH) -> None:
+    save_settings(settings, path)
+
+
+def load_similarity_report_settings(path: Path = SIMILARITY_REPORT_SETTINGS_PATH) -> dict:
+    return _load_defaults(path, SIMILARITY_REPORT_DEFAULTS)
+
+
+def save_similarity_report_settings(settings: dict, path: Path = SIMILARITY_REPORT_SETTINGS_PATH) -> None:
     save_settings(settings, path)

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QGroupBox, QLabel, QPushButton, QVBoxLayout, QWidget
 
 
 class TopScreen(QWidget):
@@ -12,6 +12,8 @@ class TopScreen(QWidget):
     face_size_map_requested = Signal()
     camera_projection_requested = Signal()
     distance_pose_chart_requested = Signal()
+    similarity_param_requested = Signal()
+    similarity_report_requested = Signal()
 
     def __init__(self):
         super().__init__()
@@ -27,9 +29,18 @@ class TopScreen(QWidget):
         btn_map = QPushButton("指定顔サイズ以上で見える画角範囲確認")
         btn_proj = QPushButton("カメラ画像の射影変換設定抽出")
         btn_chart = QPushButton("距離・顔向・顔識別精度チャート出力")
+        # 類似確率（同一人物である確率）の 2 画面は同じ目的の機能なので 1 つのグループボックスに入れる
+        prob_box = QGroupBox("類似確率（同一人物である確率）")
+        prob_layout = QVBoxLayout(prob_box)
+        btn_prob_param = QPushButton("類似確率パラメータ算出")
+        btn_prob_report = QPushButton("類似確率レポート出力")
         for b in (btn_extract, btn_report, btn_query_set, btn_verify, btn_map, btn_proj, btn_chart):
             b.setMinimumHeight(48)
             layout.addWidget(b)
+        for b in (btn_prob_param, btn_prob_report):
+            b.setMinimumHeight(48)
+            prob_layout.addWidget(b)
+        layout.addWidget(prob_box)
         layout.addStretch()
         btn_extract.clicked.connect(self.extract_requested.emit)
         btn_report.clicked.connect(self.report_requested.emit)
@@ -38,3 +49,5 @@ class TopScreen(QWidget):
         btn_map.clicked.connect(self.face_size_map_requested.emit)
         btn_proj.clicked.connect(self.camera_projection_requested.emit)
         btn_chart.clicked.connect(self.distance_pose_chart_requested.emit)
+        btn_prob_param.clicked.connect(self.similarity_param_requested.emit)
+        btn_prob_report.clicked.connect(self.similarity_report_requested.emit)

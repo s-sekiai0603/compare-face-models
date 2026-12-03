@@ -10,6 +10,8 @@ from .ui.extract_screen import ExtractScreen
 from .ui.face_size_map_screen import FaceSizeMapScreen
 from .ui.query_set_screen import QuerySetScreen
 from .ui.report_screen import ReportScreen
+from .ui.similarity_param_screen import SimilarityParamScreen
+from .ui.similarity_report_screen import SimilarityReportScreen
 from .ui.top_screen import TopScreen
 from .ui.verify_face_size_screen import VerifyFaceSizeScreen
 
@@ -30,6 +32,8 @@ class MainWindow(QMainWindow):
         self.top.face_size_map_requested.connect(self.show_face_size_map)
         self.top.camera_projection_requested.connect(self.show_camera_projection)
         self.top.distance_pose_chart_requested.connect(self.show_distance_pose_chart)
+        self.top.similarity_param_requested.connect(self.show_similarity_param)
+        self.top.similarity_report_requested.connect(self.show_similarity_report)
 
     def show_extract(self) -> None:
         # 画面を開くたびに生成し、前回保存した値を既定表示にする
@@ -70,6 +74,18 @@ class MainWindow(QMainWindow):
 
     def show_distance_pose_chart(self) -> None:
         screen = DistancePoseChartScreen()
+        screen.back_requested.connect(lambda: self._back(screen))
+        self.stack.addWidget(screen)
+        self.stack.setCurrentWidget(screen)
+
+    def show_similarity_param(self) -> None:
+        screen = SimilarityParamScreen()
+        screen.back_requested.connect(lambda: self._back(screen))
+        self.stack.addWidget(screen)
+        self.stack.setCurrentWidget(screen)
+
+    def show_similarity_report(self) -> None:
+        screen = SimilarityReportScreen()
         screen.back_requested.connect(lambda: self._back(screen))
         self.stack.addWidget(screen)
         self.stack.setCurrentWidget(screen)
