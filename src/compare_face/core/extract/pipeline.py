@@ -294,8 +294,10 @@ def extract_video(
     location: str = "",
     estimate_foot: bool = False,
     fisheye_lambda: float | None = None,
+    min_face_height: float | None = None,
 ) -> ExtractResult:
     """out_dir = 出力先/日時/カメラID/映像名(拡張子なし)。直下に追跡ID毎のフォルダを作る。
+    min_face_height: 指定すると、検出した顔 bbox の高さ(px)がこれ未満の顔は抽出しない。
     estimate_foot=True: 足首が取れない記録の foot_xy を、足首の遷移から推測した位置にする（estimate_foot_by_motion）。
     fisheye_lambda: 指定すると、各フレームを魚眼補正（レンズ歪みの補正。垂直補正はしない）してから処理する。
     画像・json の座標はすべて補正後のフレームのもの（json に fisheye_corrected / fisheye_lambda を記録）。"""
@@ -359,7 +361,9 @@ def extract_video(
                         continue
                     p = persons[i]
                     fbox, fconf, src = faces[i]
-                    gate = evaluate_face_gate(fbox, p.kpts)
+                    if min_face_height is not None and float(fbox[3] - fbox[1]) < min_face_height:
+                        continue  # 顔の高さが指定未満は抽出しない（出力間隔は進めないので次のフレームで再判定）
+                    gate =evaluate_face_gate(fbox, p.kpts)
                     fc = make_face_crop(frame, fbox) if gate.ok else None  # 品質ガードは顔ゲートを通った顔だけ判定すればよい
                     gate_ok = gate.ok and fc.guard_ok   # premises-security ならこの顔を出力するか
                     kind = decide_output(last_out.get(p.track_id), last_rej.get(p.track_id), cur_sec, interval_sec, gate_ok)
@@ -459,6 +463,7 @@ def run_extraction(
     fisheye_correct: bool = False,
     camera_dir: Path | str | None = None,
     inputs: dict | None = None,
+    min_face_height: float | None = None,
 ) -> tuple[list[ExtractResult], Path]:
     """複数映像の抽出（GUI 非依存。ui/worker.py と cli.py の両方から呼ぶ）。
     progress は (映像index, 映像数, フレーム, 総フレーム)。戻り値は (結果一覧, 出力先フォルダ)。
@@ -484,6 +489,7 @@ def run_extraction(
             progress=(lambda f, t, i=i: progress(i, len(videos), f, t)) if progress else None,
             is_cancelled=is_cancelled, location=v.location, estimate_foot=estimate_foot,
             fisheye_lambda=lambdas[v.camera_id] if fisheye_correct else None,
+            min_face_height=min_face_height,
         )
         results.append(res)
         if res.cancelled:
@@ -493,6 +499,7 @@ def run_extraction(
         **(inputs or {}),
         "interval_sec": interval_sec,
         "estimate_foot": estimate_foot,
+        "min_face_height": min_face_height,  # None = 顔の高さ条件なし
         "fisheye_correct": fisheye_correct,
         "camera_dir": str(camera_dir) if fisheye_correct and camera_dir else "",
         "fisheye_lambdas": lambdas,        # カメラID -> 歪み係数 λ（魚眼補正したときだけ）

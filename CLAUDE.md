@@ -50,6 +50,7 @@
 | `core/camera/distortion.py` | レンズ歪みの補正（除算モデルの λ、補正線から λ を推定、補正後の画像と元画像の座標変換。座標は補正後の画像のピクセル座標で、縮尺 k は幾何に影響しない）。`ui/camera_projection_screen.py` が 4 点などを補正後の座標で持つ |
 | `core/camera/vertical.py` | 建物の垂直線による垂直補正（垂直線から鉛直方向の消失点 → カメラを水平に向け直す回転 + 縮尺の変換 H = S·K·R·K⁻¹。補正後はカメラ直下が画像の無限遠になるので `compute_projection(vertical=...)` で `camera_xy=None`・`camera_ground`（地面座標）で距離を出す）。`ui/camera_projection_screen.py` は 元画像 →（歪み補正）→（垂直補正）の座標系を `_to_view` / `_from_view` で変換し、線は元画像の座標で持つ |
 | `core/camera/projective.py` | カメラ画像の射影変換設定（画像上の長方形 4 点 + 2 辺の長さ → 画像→地面(m)の射影変換 H、対辺の消失点から焦点距離（主点 = 画像中心）とカメラ設置座標 = カメラ直下の地面点の画像位置を推定。距離は地面上の水平距離。設定は `<画像名>.json`）。画面は `ui/camera_projection_screen.py`、最後に選んだパスは `camera_projection_screen_setting.json`（Git 管理外）に保存 |
+| `core/similarity_prob/` | 類似確率（同一人物である確率）。`spec.py`（`カメラID\|動画ファイル\|追跡ID&…` の書式、`TrackIndex` = 比較対象フォルダの追跡ID索引と採用条件: 骨格ルール・肩の逆転 < 0.10・顔の高さ 40px 以上）, `pairs.py`（同一/別人の追跡ID組合せの生成・提案）, `beta.py`（類似度 (s+1)/2 への Beta 分布の推定・尤度比・確率）, `ini_io.py`（`similarity_prob_params.ini` = 比較対象フォルダ直下）, `param_run.py`（パラメータ算出）, `report.py`（確率レポート: 比較元 × 各追跡IDの画像ペア類似度の平均 → 確率、カメラ別 + 全体の Excel）, `chart.py`（matplotlib）。特徴量は CVLFace KP-RPE + RetinaFace-R50 固定。画面は `ui/similarity_param_screen.py` / `ui/similarity_report_screen.py`（トップ画面の「類似確率」グループボックスから開く。入力内容は `similarity_*_screen_setting.json`（Git 管理外）に保存） |
 | `core/eval/` | 精度の検証: `verification.py`（.bin 読込、insightface と同じ 10 分割交差検証）, `pipeline.py`（モデル × ランドマークの一括評価と CSV）, `published.py`（論文・README の公表値と出典） |
 
 ### モデル重みの置き場所（`models/`、Git 管理外）

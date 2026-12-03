@@ -5,7 +5,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QDoubleSpinBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
-    QMessageBox, QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QMessageBox, QProgressBar, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..core.common.settings import load_settings, save_settings
@@ -56,6 +56,22 @@ class ExtractScreen(QWidget):
             "足首が信頼度不足で取れない場合、同じ追跡IDのそれまでの足首の遷移から足元（foot_xy）を推測して出力する（X は顔 bbox の左右の中央、Y は遷移からの推測）。"
             "それまでの足首が無い場合は、それ以降の遷移から後追いで推測する（foot_source は estimated_past / estimated_future）")
         layout.addWidget(self.cb_estimate_foot)
+
+        hrow = QHBoxLayout()
+        self.cb_min_face_h = QCheckBox("顔の高さの条件を有効にする")
+        self.cb_min_face_h.setChecked(bool(self.settings.get("extract_min_face_height_on", False)))
+        self.cb_min_face_h.setToolTip("オンの場合、検出した顔の高さが指定値未満の顔画像は抽出しない")
+        self.min_face_h = QSpinBox()
+        self.min_face_h.setRange(1, 10000)
+        self.min_face_h.setSuffix(" px")
+        self.min_face_h.setValue(int(self.settings.get("extract_min_face_height", 40)))
+        self.min_face_h.setEnabled(self.cb_min_face_h.isChecked())
+        self.cb_min_face_h.toggled.connect(self.min_face_h.setEnabled)
+        hrow.addWidget(self.cb_min_face_h)
+        hrow.addWidget(QLabel("顔の高さ（これ未満は抽出しない）"))
+        hrow.addWidget(self.min_face_h)
+        hrow.addStretch()
+        layout.addLayout(hrow)
 
         self.cb_fisheye = QCheckBox("魚眼補正して抽出")
         self.cb_fisheye.setChecked(bool(self.settings["fisheye_correct"]))
@@ -128,6 +144,8 @@ class ExtractScreen(QWidget):
         self.settings.update(video_root=self.root_edit.text(), output_root=self.out_edit.text(),
                              interval_sec=round(self.interval.value(), 1),
                              estimate_foot=self.cb_estimate_foot.isChecked(),
+                             extract_min_face_height_on=self.cb_min_face_h.isChecked(),
+                             extract_min_face_height=self.min_face_h.value(),
                              fisheye_correct=self.cb_fisheye.isChecked(), extract_camera_dir=self.camera_edit.text())
         save_settings(self.settings)
 
@@ -172,7 +190,8 @@ class ExtractScreen(QWidget):
             "selected_videos": [str(v.path) for v in videos],
         }
         self.worker = ExtractWorker(videos, Path(self.out_edit.text()), self.interval.value(),
-                                    self.cb_estimate_foot.isChecked(), fisheye, self.camera_edit.text(), inputs)
+                                    self.cb_estimate_foot.isChecked(), fisheye, self.camera_edit.text(), inputs,
+                                    min_face_height=float(self.min_face_h.value()) if self.cb_min_face_h.isChecked() else None)
         self.worker.status.connect(self.status.setText)
         self.worker.progress.connect(self._on_progress)
         self.worker.done.connect(self._on_done)
