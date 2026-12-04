@@ -14,6 +14,8 @@ class TopScreen(QWidget):
     distance_pose_chart_requested = Signal()
     similarity_param_requested = Signal()
     similarity_report_requested = Signal()
+    score_calc_requested = Signal()
+    score_report_requested = Signal()
 
     def __init__(self):
         super().__init__()
@@ -41,7 +43,18 @@ class TopScreen(QWidget):
             b.setMinimumHeight(48)
             prob_layout.addWidget(b)
         layout.addWidget(prob_box)
+        # 類似スコア（追跡ID × 追跡IDの画像の組の類似度を 1 つにまとめた値）の 2 画面も同じく 1 つのグループボックスに入れる
+        score_box = QGroupBox("類似スコア算出（平均値・中央値・上位k%平均・代表ベクトル）")
+        score_layout = QVBoxLayout(score_box)
+        btn_score_calc = QPushButton("類似スコア算出")
+        btn_score_report = QPushButton("類似スコアレポート出力")
+        for b in (btn_score_calc, btn_score_report):
+            b.setMinimumHeight(48)
+            score_layout.addWidget(b)
+        layout.addWidget(score_box)
         layout.addStretch()
+        btn_score_calc.clicked.connect(self.score_calc_requested.emit)
+        btn_score_report.clicked.connect(self.score_report_requested.emit)
         btn_extract.clicked.connect(self.extract_requested.emit)
         btn_report.clicked.connect(self.report_requested.emit)
         btn_query_set.clicked.connect(self.query_set_requested.emit)

@@ -12,6 +12,8 @@ from .ui.query_set_screen import QuerySetScreen
 from .ui.report_screen import ReportScreen
 from .ui.similarity_param_screen import SimilarityParamScreen
 from .ui.similarity_report_screen import SimilarityReportScreen
+from .ui.similarity_score_calc_screen import SimilarityScoreCalcScreen
+from .ui.similarity_score_report_screen import SimilarityScoreReportScreen
 from .ui.top_screen import TopScreen
 from .ui.verify_face_size_screen import VerifyFaceSizeScreen
 
@@ -34,6 +36,8 @@ class MainWindow(QMainWindow):
         self.top.distance_pose_chart_requested.connect(self.show_distance_pose_chart)
         self.top.similarity_param_requested.connect(self.show_similarity_param)
         self.top.similarity_report_requested.connect(self.show_similarity_report)
+        self.top.score_calc_requested.connect(lambda: self._show(SimilarityScoreCalcScreen()))
+        self.top.score_report_requested.connect(lambda: self._show(SimilarityScoreReportScreen()))
 
     def show_extract(self) -> None:
         # 画面を開くたびに生成し、前回保存した値を既定表示にする
@@ -86,6 +90,12 @@ class MainWindow(QMainWindow):
 
     def show_similarity_report(self) -> None:
         screen = SimilarityReportScreen()
+        screen.back_requested.connect(lambda: self._back(screen))
+        self.stack.addWidget(screen)
+        self.stack.setCurrentWidget(screen)
+
+    def _show(self, screen) -> None:
+        """画面を開くたびに生成し、前回保存した値を既定表示にする。"""
         screen.back_requested.connect(lambda: self._back(screen))
         self.stack.addWidget(screen)
         self.stack.setCurrentWidget(screen)

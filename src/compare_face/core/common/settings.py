@@ -267,3 +267,41 @@ def load_similarity_report_settings(path: Path = SIMILARITY_REPORT_SETTINGS_PATH
 
 def save_similarity_report_settings(settings: dict, path: Path = SIMILARITY_REPORT_SETTINGS_PATH) -> None:
     save_settings(settings, path)
+
+
+# ---- 類似スコア算出画面・類似スコアレポート出力画面の設定（画面専用のファイル。入力内容を保存して次回起動時に復元する） ----
+SIMILARITY_SCORE_CALC_SETTINGS_PATH = PROJECT_ROOT / "similarity_score_calc_screen_setting.json"
+SIMILARITY_SCORE_CALC_DEFAULTS = {
+    "gallery_dir": "",        # 比較対象フォルダ
+    "groups_text": "",        # 同一人物の追跡ID情報（1 行 1 名）
+    "source_mode": "track",   # track（検索元 = 追跡ID）/ image（検索元 = 顔画像）
+    "source_track": "",       # 検索元の追跡ID（カメラID|動画ファイル|追跡ID）
+    "source_image": "",       # 検索元の顔画像
+    "same_line": "",          # 検索元が画像のときの、同一人物となるはずの追跡ID（1 行）
+    "all_sources": False,     # 検索元を含む行の追跡IDをすべて検索元にする
+    "topk_pct": 75.0,         # 上位k%平均の k
+    "merge_sec": 1.5,         # 代表ベクトルのマージ単位(秒)
+    "last_result": "",        # 最後に保存した算出結果（レポート出力画面の既定）
+}
+SIMILARITY_SCORE_REPORT_SETTINGS_PATH = PROJECT_ROOT / "similarity_score_report_screen_setting.json"
+SIMILARITY_SCORE_REPORT_DEFAULTS = {
+    "result_path": "",        # 算出結果ファイル（空 = 算出画面で最後に保存したもの）
+    "output_dir": "",         # Excel の出力先（空 = 比較対象フォルダ）
+    "topk_pct": 0.0,          # 上位k%平均の k（0 = 算出結果の k）
+}
+
+
+def load_similarity_score_calc_settings(path: Path = SIMILARITY_SCORE_CALC_SETTINGS_PATH) -> dict:
+    return _load_defaults(path, SIMILARITY_SCORE_CALC_DEFAULTS)
+
+
+def save_similarity_score_calc_settings(settings: dict, path: Path = SIMILARITY_SCORE_CALC_SETTINGS_PATH) -> None:
+    save_settings(settings, path)
+
+
+def load_similarity_score_report_settings(path: Path = SIMILARITY_SCORE_REPORT_SETTINGS_PATH) -> dict:
+    return _load_defaults(path, SIMILARITY_SCORE_REPORT_DEFAULTS)
+
+
+def save_similarity_score_report_settings(settings: dict, path: Path = SIMILARITY_SCORE_REPORT_SETTINGS_PATH) -> None:
+    save_settings(settings, path)

@@ -14,6 +14,8 @@ camera_projection_screen_setting.json
 distance_pose_chart_screen_setting.json
 similarity_param_screen_setting.json
 similarity_report_screen_setting.json
+similarity_score_calc_screen_setting.json
+similarity_score_report_screen_setting.json
 # 検証エビデンス（Excel・抽出した顔画像。サイズが大きいため Git 管理外）
 reid_evidence/
 face_evidence/
@@ -21,3 +23,9 @@ face_evidence/
 reid/
 .pytest_cache/
 debug/
+# 撮影条件の検証の動画・作業フォルダ、社員証などの写真（個人が写るため Git 管理外）。
+# images/chart_icon/（チャートのアイコン）は Git 管理なので外さない
+/images/*
+!/images/chart_icon/
+/videos/
+/videos_faces/
