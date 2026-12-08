@@ -128,7 +128,9 @@ def test_param_calc_and_report_end_to_end(tmp_path):
     probs = {r.key.track_id: r.prob for r in scopes["全カメラ"]}
     assert min(probs["2"], probs["3"]) > max(probs["4"], probs["5"])
     wb = openpyxl.load_workbook(out)
-    assert wb.sheetnames == ["サマリ", "一覧"] and len(wb["サマリ"]._images) == 3
+    assert wb.sheetnames == ["サマリ", "一覧"]
+    # 画像 = 比較元の顔画像 + チャート 3 枚 + 各チャートの右の上位（Cam1: 追跡ID 4・5、Cam2: 2・3・6、全カメラ: 5 件）の顔画像
+    assert len(wb["サマリ"]._images) > 3 + 2 and len(wb["サマリ"]._images) >= 1 + 3 + 5 + 2 + 3 + 5
     assert wb["一覧"].max_row == 1 + 5
 
     # 比較元が画像: 同一人物の追跡ID 1 行を指定。追加した同一人物情報は ini に書き戻される
@@ -137,3 +139,37 @@ def test_param_calc_and_report_end_to_end(tmp_path):
                                          groups=[parse_group("Cam1|v1|1&Cam2|v2|2")])
     assert {r.key.track_id for r in sc2["全カメラ"] if r.is_same} == {"4", "5"} and len(sc2["全カメラ"]) == 6
     assert read_ini(tmp_path / "similarity_prob_params.ini").groups == [parse_group("Cam1|v1|1&Cam2|v2|2")]
+
+
+def test_compute_rows_method():
+    """確率の算出方法: 類似度の平均から / 画像ペアごとの確率の平均。"""
+    import numpy as np
+    from types import SimpleNamespace
+    from compare_face.core.similarity_prob.beta import BetaParams, probability
+    from compare_face.core.similarity_prob.ini_io import ProbParams
+    from compare_face.core.similarity_prob.report import METHOD_MEAN_PROB, METHOD_MEAN_SIM, compute_rows
+
+    params = ProbParams(BetaParams(19.14, 9.28), BetaParams(68.5, 58.4), 0.5, "f", "l", [])
+    k = TrackKey("Cam1", "v1", "1")
+    src = np.array([[1.0, 0.0]])
+    emb = np.array([[0.1, 0.995], [0.8, 0.6]])          # 類似度 0.1 と 0.8
+    emb = emb / np.linalg.norm(emb, axis=1, keepdims=True)
+    index = SimpleNamespace(first_time={})
+    sims = (src @ emb.T).ravel()
+    r1 = compute_rows(index, params, src, {k: emb}, set(), None, METHOD_MEAN_SIM)[0]
+    r2 = compute_rows(index, params, src, {k: emb}, set(), None, METHOD_MEAN_PROB)[0]
+    assert abs(r1.prob - float(probability(sims.mean(), params.same, params.diff, 0.5))) < 1e-9
+    assert abs(r2.prob - float(np.mean(probability(sims, params.same, params.diff, 0.5)))) < 1e-9
+    assert abs(r1.prob - r2.prob) > 0.01 and r1.mean_sim == r2.mean_sim
+
+
+def test_fullwidth_dir_excluded(tmp_path):
+    """直上のフォルダ名に全角文字を含む顔画像は比較対象外。"""
+    from pathlib import Path
+    from compare_face.core.similarity_prob.spec import has_fullwidth, in_fullwidth_dir
+    root = tmp_path / "出力"            # 起点が全角でも対象外にしない
+    assert has_fullwidth("別人") and has_fullwidth("ＡＢ") and not has_fullwidth("Cam1_old-1")
+    assert in_fullwidth_dir(root / "Cam1" / "v1" / "別人" / "a_face.jpg", root)
+    assert not in_fullwidth_dir(root / "別人" / "v1" / "5" / "a_face.jpg", root)    # 直上以外の階層は見ない
+    assert not in_fullwidth_dir(root / "a_face.jpg", root)
+    assert not in_fullwidth_dir(root / "Cam1" / "v1" / "5" / "a_face.jpg", root)

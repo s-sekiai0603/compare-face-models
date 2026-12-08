@@ -63,9 +63,20 @@ def log_likelihood_ratio(sim, same: BetaParams, diff: BetaParams):
     return same.logpdf(x) - diff.logpdf(x)
 
 
+def low_sim_floor(same: BetaParams, diff: BetaParams) -> float:
+    """尤度比が最小になる類似度（別人の平均より低い側〜同一人物の平均の間）。
+    別人の Beta は左の裾が細いので、これより低い類似度では尤度比が再び上がって「同一人物」の確率が戻ってしまう。
+    そのため確率の計算ではこれより低い類似度をこの値とみなす（類似度が低いほど確率が下がる単調な形にする）。"""
+    hi = max(same.mean, diff.mean)
+    grid = np.linspace(-1.0, hi, 2001)
+    return float(grid[int(np.argmin(log_likelihood_ratio(grid, same, diff)))])
+
+
 def probability(sim, same: BetaParams, diff: BetaParams, prior: float):
-    """類似度 sim（スカラー or 配列）から同一人物である確率を返す。"""
+    """類似度 sim（スカラー or 配列）から同一人物である確率を返す。
+    尤度比が最小になる類似度（low_sim_floor）より低い類似度は、その値の確率にそろえる。"""
     prior = min(max(float(prior), 1e-6), 1 - 1e-6)
+    sim = np.maximum(np.asarray(sim, np.float64), low_sim_floor(same, diff))
     z = log_likelihood_ratio(sim, same, diff) + math.log(prior / (1 - prior))
     z = np.clip(z, -700, 700)
     return 1.0 / (1.0 + np.exp(-z))

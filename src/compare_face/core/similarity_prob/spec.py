@@ -7,6 +7,7 @@ r"""追跡ID情報の書式と、比較対象フォルダの追跡ID索引。
 """
 from __future__ import annotations
 
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -103,6 +104,17 @@ def entry_key(e: GalleryEntry) -> TrackKey:
     return TrackKey(e.camera_id, e.video_name, e.track_id)
 
 
+def has_fullwidth(text: str) -> bool:
+    """全角文字（East Asian Width が F / W。ひらがな・カタカナ・漢字・全角英数記号など）を含むか。"""
+    return any(unicodedata.east_asian_width(c) in ("F", "W") for c in text)
+
+
+def in_fullwidth_dir(face: Path, root: Path) -> bool:
+    """顔画像の直上のフォルダ（追跡IDフォルダ。old の中の画像なら old）の名前に全角文字を含むか。それより上の階層は見ない。
+    ただし直上のフォルダが走査の起点そのものなら見ない（起点の名前は比較対象の判定に使わない）。"""
+    return face.parent != root and has_fullwidth(face.parent.name)
+
+
 def apply_adoption(entries: list[GalleryEntry]) -> int:
     """顔の採用条件（骨格ルール・肩の逆転 < 0.10・顔の高さ 40px 以上）を適用し、外した画像の数を返す。
     顔の高さが json に無い（None）画像は高さの判定をしない。"""
@@ -123,12 +135,13 @@ class TrackIndex:
         self.root = Path(root)
         if not self.root.is_dir():
             raise ValueError(f"比較対象フォルダが見つかりません: {self.root}")
-        allow = scan_gallery(self.root)
+        allow = [e for e in scan_gallery(self.root) if not in_fullwidth_dir(e.face_path, self.root)]   # 格納フォルダ名に全角文字を含む画像は比較対象外
         self.n_excluded = apply_adoption(allow)
         self.all_entries = allow
         self.tracks: dict[TrackKey, list[GalleryEntry]] = {}
         self.first_time: dict[TrackKey, float] = {}
         self.all_keys: set[TrackKey] = set()
+        self.rejected: set[Path] = set()      # 人が不採用にした顔画像のパス（全追跡IDの全組合せで不採用にする）
         for e in allow:
             k = entry_key(e)
             self.all_keys.add(k)
@@ -140,8 +153,14 @@ class TrackIndex:
         for v in self.tracks.values():
             v.sort(key=lambda x: x.ts)
 
-    def entries_of(self, key: TrackKey) -> list[GalleryEntry]:
+    def candidates_of(self, key: TrackKey) -> list[GalleryEntry]:
+        """採用条件を満たす画像（人が不採用にした画像も含む）。"""
         return self.tracks.get(key, [])
+
+    def entries_of(self, key: TrackKey) -> list[GalleryEntry]:
+        """採用画像。人が不採用にした顔画像（rejected）は除く。"""
+        v = self.tracks.get(key, [])
+        return [e for e in v if e.face_path not in self.rejected] if self.rejected else v
 
     def all_entries_of(self, key: TrackKey) -> list[GalleryEntry]:
         """採用外も含む画像（確認用の全身・顔画像表示）。"""

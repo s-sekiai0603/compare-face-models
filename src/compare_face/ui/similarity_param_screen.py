@@ -4,12 +4,14 @@
 ini に出力する（類似確率レポート出力画面が読む）。処理本体は core/similarity_prob/。"""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QDoubleSpinBox, QFileDialog, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox,
-    QPlainTextEdit, QPushButton, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QAbstractItemView, QCheckBox, QDialog, QDoubleSpinBox, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox,
+    QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..core.common.settings import load_similarity_param_settings, save_similarity_param_settings
@@ -19,11 +21,146 @@ from ..core.similarity_prob.compute import FEATURE_MODEL, LANDMARK_MODEL
 from ..core.similarity_prob.pairs import PairItem, required_diff_image_pairs, same_pairs, suggest_diff_pairs
 from ..core.similarity_prob.param_run import ParamResult, run_param_calc
 from ..core.similarity_prob.spec import TrackIndex, TrackKey, parse_group, parse_groups
-from .similarity_common import FigureView, FuncWorker, TrackImagesView
+from .similarity_common import FigureView, FuncWorker
 from .widgets import add_path_row
 
 TITLE = "類似確率パラメータ算出"
-COLS = ["種別", "追跡ID A", "追跡ID B", "画像ペア数", "備考"]
+STATE_FILE = "similarity_param_state.json"
+COLS = ["種別", "追跡ID A", "追跡ID B", "画像ペア数", "備考", "追跡ID A の顔画像", "追跡ID B の顔画像"]
+COL_FACE_A, COL_FACE_B = 5, 6
+FACE_H = 80     # 一覧に出す採用画像（顔のみ）の高さ(px)
+FACE_PER_ROW = 10   # 顔画像を 1 行に並べる最大枚数（超えるとセル内で折り返す）
+FACE_GAP = 4
+
+
+def _summary_box() -> QPlainTextEdit:
+    """件数等の情報を出す、折り返し・スクロールできる読み取り専用のテキストエリア。"""
+    box = QPlainTextEdit()
+    box.setReadOnly(True)
+    box.setLineWrapMode(QPlainTextEdit.WidgetWidth)
+    box.setMaximumHeight(70)
+    return box
+
+
+class FaceThumb(QLabel):
+    """顔画像 1 枚。クリックで選択（Ctrl で複数）、右クリックのメニューで「採用しない / 採用に戻す」。"""
+
+    def __init__(self, strip: "FaceStrip", i: int, pm: QPixmap, rejected: bool):
+        super().__init__()
+        self.strip, self.i = strip, i
+        if rejected:      # 薄くして赤い × を重ねる
+            dim = QPixmap(pm.size())
+            dim.fill(Qt.transparent)
+            p = QPainter(dim)
+            p.setOpacity(0.35)
+            p.drawPixmap(0, 0, pm)
+            p.setOpacity(1.0)
+            p.setPen(QPen(QColor("red"), 3))
+            p.drawLine(4, 4, pm.width() - 4, pm.height() - 4)
+            p.drawLine(pm.width() - 4, 4, 4, pm.height() - 4)
+            p.end()
+            pm = dim
+        self.setPixmap(pm)
+        self.setFixedSize(pm.width() + 6, pm.height() + 6)
+        self.setAlignment(Qt.AlignCenter)
+        self.set_selected(False)
+
+    def set_selected(self, sel: bool) -> None:
+        self.setStyleSheet(f"border: 3px solid {'#1e90ff' if sel else 'transparent'};")
+
+    def mousePressEvent(self, ev) -> None:
+        if ev.button() == Qt.LeftButton:
+            self.strip.click(self.i, bool(ev.modifiers() & Qt.ControlModifier))
+        elif ev.button() == Qt.RightButton:
+            self.strip.right_click(self.i, ev.globalPosition().toPoint())
+
+
+class FaceStrip(QWidget):
+    """追跡ID 1 件の顔画像の並び（FACE_PER_ROW 枚ごとに折り返す）。"""
+
+    def __init__(self, screen, entries: list):
+        super().__init__()
+        self.screen = screen
+        self.entries = entries
+        self.thumbs: list[FaceThumb] = []
+        self.sel: set[int] = set()
+        lay = QGridLayout(self)
+        lay.setContentsMargins(2, 2, 2, 2)
+        lay.setSpacing(FACE_GAP)
+        lay.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        for i, e in enumerate(entries):
+            pm = screen._thumb(e)
+            if pm.isNull():
+                continue
+            t = FaceThumb(self, i, pm, e.face_path in screen.rejected)
+            self.thumbs.append(t)
+            lay.addWidget(t, i // FACE_PER_ROW, i % FACE_PER_ROW)
+        if not self.thumbs:
+            lay.addWidget(QLabel("（顔画像なし）"), 0, 0)
+
+    def _redraw(self) -> None:
+        for t in self.thumbs:
+            t.set_selected(t.i in self.sel)
+
+    def clear_selection(self) -> None:
+        self.sel.clear()
+        self._redraw()
+
+    def click(self, i: int, additive: bool) -> None:
+        self.screen._clear_strip_selection(self)
+        if additive:
+            self.sel ^= {i}
+        else:
+            self.sel = {i}
+        self._redraw()
+
+    def right_click(self, i: int, pos) -> None:
+        if i not in self.sel:
+            self.click(i, False)
+        paths = [self.entries[j].face_path for j in sorted(self.sel)]
+        adopted = [p for p in paths if p not in self.screen.rejected]
+        rejected = [p for p in paths if p in self.screen.rejected]
+        menu = QMenu(self)
+        a_rej = menu.addAction(f"採用しない（{len(adopted)} 枚）")
+        a_rej.setEnabled(bool(adopted))
+        a_back = menu.addAction(f"採用に戻す（{len(rejected)} 枚）")
+        a_back.setEnabled(bool(rejected))
+        act = menu.exec(pos)
+        if act is a_rej:
+            self.screen._set_rejected(adopted, True)
+        elif act is a_back:
+            self.screen._set_rejected(rejected, False)
+
+
+class PairListDialog(QDialog):
+    """組合せ提案の結果一覧と編集（ボタンの処理は SimilarityParamScreen が持つ）。"""
+
+    def __init__(self, parent: QWidget):
+        super().__init__(parent)
+        self.setWindowTitle(f"{TITLE} - 組合せ一覧")
+        self.setWindowFlags(self.windowFlags() | Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint)
+        self.resize(1200, 700)
+        lay = QVBoxLayout(self)
+        self.summary = _summary_box()
+        lay.addWidget(self.summary)
+        bar = QHBoxLayout()
+        self.btn_more = QPushButton("別人の組合せを追加提案")
+        self.btn_add = QPushButton("別人の組合せを手で追加...")
+        self.btn_toggle = QPushButton("選択行の同一/別人を切替")
+        self.btn_del = QPushButton("選択行を削除")
+        for b in (self.btn_more, self.btn_add, self.btn_toggle, self.btn_del):
+            bar.addWidget(b)
+        bar.addStretch()
+        btn_close = QPushButton("閉じる")
+        btn_close.clicked.connect(self.close)
+        bar.addWidget(btn_close)
+        lay.addLayout(bar)
+        self.table = QTableWidget(0, len(COLS))
+        self.table.setHorizontalHeaderLabels(COLS)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        lay.addWidget(self.table, 1)
 
 
 class SimilarityParamScreen(QWidget):
@@ -36,6 +173,8 @@ class SimilarityParamScreen(QWidget):
         self.index: TrackIndex | None = None
         self.items: list[PairItem] = []
         self._seed = 0
+        self.rejected: set[Path] = set()     # 不採用にした顔画像（全組合せ共通）
+        self._pm_cache: dict = {}
 
         root = QVBoxLayout(self)
         title = QLabel(TITLE)
@@ -54,43 +193,33 @@ class SimilarityParamScreen(QWidget):
         self.groups_edit.setMaximumHeight(110)
         root.addWidget(self.groups_edit)
 
+        # 組合せの一覧と編集は別ダイアログ（提案後に自動で開く。「組合せ一覧を開く」でも開ける）
+        self.dlg = PairListDialog(self)
+        self.table = self.dlg.table
+        self.btn_more, self.btn_add, self.btn_toggle, self.btn_del = self.dlg.btn_more, self.dlg.btn_add, self.dlg.btn_toggle, self.dlg.btn_del
+
         bar = QHBoxLayout()
         self.btn_suggest = QPushButton("組合せを提案")
-        self.btn_more = QPushButton("別人の組合せを追加提案")
-        self.btn_add = QPushButton("別人の組合せを手で追加...")
-        self.btn_toggle = QPushButton("選択行の同一/別人を切替")
-        self.btn_del = QPushButton("選択行を削除")
-        for b in (self.btn_suggest, self.btn_more, self.btn_add, self.btn_toggle, self.btn_del):
-            bar.addWidget(b)
+        self.btn_list = QPushButton("組合せ一覧を開く（確認・編集）...")
+        bar.addWidget(self.btn_suggest)
+        bar.addWidget(self.btn_list)
+        self.btn_save_state = QPushButton("状態を保存...")
+        self.btn_load_state = QPushButton("状態を読込...")
+        bar.addWidget(self.btn_save_state)
+        bar.addWidget(self.btn_load_state)
+        self.btn_save_state.clicked.connect(self._save_state)
+        self.btn_load_state.clicked.connect(self._load_state)
         bar.addStretch()
         root.addLayout(bar)
+        self.btn_list.clicked.connect(self._open_list)
         self.btn_suggest.clicked.connect(self._suggest)
         self.btn_more.clicked.connect(self._suggest_more)
         self.btn_add.clicked.connect(self._add_diff)
         self.btn_toggle.clicked.connect(self._toggle)
         self.btn_del.clicked.connect(self._delete)
 
-        self.summary = QLabel("")
+        self.summary = _summary_box()
         root.addWidget(self.summary)
-
-        split = QSplitter(Qt.Vertical)
-        self.table = QTableWidget(0, len(COLS))
-        self.table.setHorizontalHeaderLabels(COLS)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.horizontalHeader().setStretchLastSection(True)
-        self.table.itemSelectionChanged.connect(self._show_images)
-        split.addWidget(self.table)
-        imgs = QWidget()
-        il = QVBoxLayout(imgs)
-        il.setContentsMargins(0, 0, 0, 0)
-        self.view_a, self.view_b = TrackImagesView("追跡ID A"), TrackImagesView("追跡ID B")
-        il.addWidget(self.view_a)
-        il.addWidget(self.view_b)
-        split.addWidget(imgs)
-        split.setSizes([180, 420])
-        root.addWidget(split, 3)
 
         prior_row = QHBoxLayout()
         self.cb_auto = QCheckBox("事前確率を「同一：別人の追跡ID組合せ数比」にする")
@@ -152,7 +281,8 @@ class SimilarityParamScreen(QWidget):
         return d, groups
 
     def _set_busy(self, busy: bool, msg: str = "") -> None:
-        for b in (self.btn_suggest, self.btn_more, self.btn_add, self.btn_toggle, self.btn_del, self.btn_calc, self.btn_back):
+        for b in (self.btn_suggest, self.btn_more, self.btn_add, self.btn_toggle, self.btn_del, self.btn_calc, self.btn_back,
+                  self.btn_save_state, self.btn_load_state):
             b.setEnabled(not busy)
         if msg:
             self.status.setText(msg)
@@ -178,6 +308,7 @@ class SimilarityParamScreen(QWidget):
         if self.index is None:
             progress("比較対象フォルダを走査中…")
             self.index = TrackIndex(self.gallery_edit.text().strip())
+            self.index.rejected = self.rejected
         return self.index
 
     # ---- 組合せ ----
@@ -202,8 +333,101 @@ class SimilarityParamScreen(QWidget):
         def done(r):
             self.items, missing, target = r
             self._refresh(f"別人の画像ペア数の目標 {target}" + (f" / 採用できる画像が無い追跡ID: {', '.join(missing)}" if missing else ""))
+            self._open_list()
 
         self._run(work, done)
+
+    def _fit_columns(self) -> None:
+        """備考列までは内容の幅、A・B の顔画像の列は残りの幅を 2 等分。"""
+        t = self.table
+        for c in range(COL_FACE_A):
+            t.resizeColumnToContents(c)
+        rest = t.viewport().width() - sum(t.columnWidth(c) for c in range(COL_FACE_A))
+        w = max(rest // 2, 200)
+        t.setColumnWidth(COL_FACE_A, w)
+        t.setColumnWidth(COL_FACE_B, w)
+
+    # ---- 状態の保存・読込（組合せ・不採用の顔画像・入力内容） ----
+    def _rel(self, p: Path) -> str:
+        root = Path(self.gallery_edit.text().strip())
+        try:
+            return p.relative_to(root).as_posix()
+        except ValueError:
+            return str(p)
+
+    def _save_state(self) -> None:
+        if not self.items and not self.rejected:
+            QMessageBox.information(self, TITLE, "保存する組合せ・不採用の顔画像がありません。")
+            return
+        gdir = self.gallery_edit.text().strip()
+        start = str(Path(gdir) / STATE_FILE) if gdir and Path(gdir).is_dir() else STATE_FILE
+        path, _ = QFileDialog.getSaveFileName(self, "状態を保存", start, "JSON (*.json)")
+        if not path:
+            return
+        data = {
+            "version": 1,
+            "gallery_dir": gdir,
+            "groups_text": self.groups_edit.toPlainText(),
+            "auto_prior": self.cb_auto.isChecked(),
+            "prior": self.spin.value(),
+            "seed": self._seed,
+            "items": [{"a": i.a.text(), "b": i.b.text(), "same": i.same, "user_added": i.user_added} for i in self.items],
+            "rejected_faces": sorted(self._rel(p) for p in self.rejected),
+        }
+        try:
+            Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        except OSError as e:
+            QMessageBox.critical(self, TITLE, f"保存できませんでした:\n{e}")
+            return
+        self.status.setText(f"状態を保存しました: {path}")
+
+    def _load_state(self) -> None:
+        gdir = self.gallery_edit.text().strip()
+        path, _ = QFileDialog.getOpenFileName(self, "状態を読込", gdir if gdir and Path(gdir).is_dir() else "", "JSON (*.json)")
+        if not path:
+            return
+        try:
+            data = json.loads(Path(path).read_text(encoding="utf-8"))
+            gallery = str(data["gallery_dir"])
+            if not Path(gallery).is_dir():
+                raise ValueError(f"保存時の比較対象フォルダが見つかりません: {gallery}")
+            parsed = []
+            for d in data["items"]:
+                a, = parse_group(d["a"])
+                b, = parse_group(d["b"])
+                parsed.append((a, b, bool(d["same"]), bool(d.get("user_added", False))))
+            rel = [str(x) for x in data.get("rejected_faces", [])]
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            QMessageBox.warning(self, TITLE, f"状態ファイルを読み込めません:\n{e}")
+            return
+        self.gallery_edit.setText(gallery)      # 索引を作り直す（textChanged で破棄）
+        self.groups_edit.setPlainText(str(data.get("groups_text", "")))
+        self.cb_auto.setChecked(bool(data.get("auto_prior", True)))
+        self.spin.setValue(min(max(float(data.get("prior", 0.5)), 0.0001), 0.9999))
+        self._seed = int(data.get("seed", 0))
+        root = Path(gallery)
+
+        def work(progress):
+            idx = self._ensure_index(progress)
+            items = [PairItem(idx.canonical(a) or a, idx.canonical(b) or b, same, 0, ua) for a, b, same, ua in parsed]
+            return items, {Path(x) if Path(x).is_absolute() else root / x for x in rel}
+
+        def done(r):
+            self.items, rej = r
+            self.rejected.clear()
+            self.rejected.update(rej)
+            for it in self.items:
+                it.n_images = len(self.index.entries_of(it.a)) * len(self.index.entries_of(it.b))
+            self._refresh(f"状態を読み込みました（不採用の顔画像 {len(self.rejected)} 枚）: {path}")
+            self._open_list()
+
+        self._run(work, done)
+
+    def _open_list(self) -> None:
+        self.dlg.showMaximized()
+        QTimer.singleShot(0, self._fit_columns)      # 最大化後の幅で列幅を決める
+        self.dlg.raise_()
+        self.dlg.activateWindow()
 
     def _suggest_more(self) -> None:
         if not self.items:
@@ -237,6 +461,7 @@ class SimilarityParamScreen(QWidget):
             if len(ks) != 2:
                 raise ValueError("追跡ID は 2 件指定してください")
             idx = self.index or TrackIndex(self.gallery_edit.text().strip())
+            idx.rejected = self.rejected
             self.index = idx
             a, b = (idx.canonical(k) or k for k in ks)
             n = len(idx.entries_of(a)) * len(idx.entries_of(b))
@@ -268,6 +493,38 @@ class SimilarityParamScreen(QWidget):
             del self.items[r]
             self._refresh(select=min(r, len(self.items) - 1))
 
+    def _thumb(self, e) -> QPixmap:
+        pm = self._pm_cache.get(e.face_path)
+        if pm is None:
+            src = QPixmap(str(e.face_path)) if e.face_path else QPixmap()
+            pm = src if src.isNull() else src.scaledToHeight(FACE_H, Qt.SmoothTransformation)
+            self._pm_cache[e.face_path] = pm
+        return pm
+
+    def _face_strip(self, key: TrackKey) -> QWidget:
+        """追跡ID 1 件の採用条件を満たす顔画像を並べたウィジェット。不採用の画像は薄く表示する。"""
+        entries = self.index.candidates_of(key) if self.index is not None else []
+        return FaceStrip(self, [e for e in entries if e.face_path])
+
+    def _clear_strip_selection(self, keep: "FaceStrip") -> None:
+        for r in range(self.table.rowCount()):
+            for c in (COL_FACE_A, COL_FACE_B):
+                w = self.table.cellWidget(r, c)
+                if isinstance(w, FaceStrip) and w is not keep:
+                    w.clear_selection()
+
+    def _set_rejected(self, paths: list, reject: bool) -> None:
+        """顔画像を不採用にする / 採用に戻す。同じ顔画像を使う全組合せに反映する。"""
+        if reject:
+            self.rejected.update(paths)
+        else:
+            self.rejected.difference_update(paths)
+        if self.index is not None:
+            for it in self.items:
+                it.n_images = len(self.index.entries_of(it.a)) * len(self.index.entries_of(it.b))
+        self._refresh(f"顔画像 {len(paths)} 枚を{'不採用' if reject else '採用'}にしました（不採用の顔画像 合計 {len(self.rejected)} 枚）",
+                      select=self.table.currentRow())
+
     def _refresh(self, note: str = "", select: int = -1) -> None:
         self.table.setRowCount(len(self.items))
         for r, it in enumerate(self.items):
@@ -277,12 +534,18 @@ class SimilarityParamScreen(QWidget):
                 if it.same:
                     cell.setForeground(Qt.red)
                 self.table.setItem(r, c, cell)
-        self.table.resizeColumnsToContents()
+            self.table.setCellWidget(r, COL_FACE_A, self._face_strip(it.a))
+            self.table.setCellWidget(r, COL_FACE_B, self._face_strip(it.b))
+            self.table.setRowHeight(r, max(self.table.cellWidget(r, COL_FACE_A).sizeHint().height(),
+                                           self.table.cellWidget(r, COL_FACE_B).sizeHint().height(), 30) + 8)
+        self._fit_columns()
         ns = sum(1 for i in self.items if i.same)
         ps = sum(i.n_images for i in self.items if i.same)
         pd_ = sum(i.n_images for i in self.items if not i.same)
-        self.summary.setText(f"同一 {ns} 組合せ（画像ペア {ps}）/ 別人 {len(self.items) - ns} 組合せ（画像ペア {pd_}）"
-                             f"/ 別人の画像ペア数の目標 {required_diff_image_pairs(ps)}" + (f"　{note}" if note else ""))
+        text = (f"同一 {ns} 組合せ（画像ペア {ps}）/ 別人 {len(self.items) - ns} 組合せ（画像ペア {pd_}）"
+                f"/ 別人の画像ペア数の目標 {required_diff_image_pairs(ps)}" + (f"　{note}" if note else ""))
+        self.summary.setPlainText(text)
+        self.dlg.summary.setPlainText(text)
         self._update_prior()
         if select >= 0:
             self.table.selectRow(select)
@@ -293,16 +556,6 @@ class SimilarityParamScreen(QWidget):
         if auto:
             ns = sum(1 for i in self.items if i.same)
             self.spin.setValue(min(max(default_prior(ns, len(self.items) - ns), 0.0001), 0.9999))
-
-    def _show_images(self) -> None:
-        r = self._selected()
-        if r < 0:
-            self.view_a.show_track(None, None)
-            self.view_b.show_track(None, None)
-            return
-        it = self.items[r]
-        self.view_a.show_track(self.index, it.a)
-        self.view_b.show_track(self.index, it.b)
 
     # ---- パラメータ算出 ----
     def _calc(self) -> None:
@@ -319,7 +572,7 @@ class SimilarityParamScreen(QWidget):
         prior = None if self.cb_auto.isChecked() else self.spin.value()
 
         def work(progress):
-            return run_param_calc(d, items, groups, prior, progress, index=self.index)
+            return run_param_calc(d, items, groups, prior, progress, index=self._ensure_index(progress))
 
         self._run(work, self._on_done)
 
