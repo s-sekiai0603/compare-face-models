@@ -239,6 +239,7 @@ SIMILARITY_REPORT_DEFAULTS = {
     "source_track": "",       # 比較元の追跡ID（カメラID|動画ファイル|追跡ID）
     "source_image": "",       # 比較元の顔画像
     "same_line": "",          # 比較元が画像のときの、同一人物となるはずの追跡ID（1 行）
+    "method": "mean_sim",     # 追跡ID単位の確率の算出方法（mean_sim = 類似度の平均から / mean_prob = 画像ペアごとの確率を合成）
 }
 
 

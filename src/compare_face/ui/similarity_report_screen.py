@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 from ..core.common.settings import load_similarity_report_settings, save_similarity_report_settings
 from ..core.similarity_prob.chart import beta_chart
 from ..core.similarity_prob.ini_io import ProbParams, default_ini_path, read_ini
-from ..core.similarity_prob.report import run_similarity_report
+from ..core.similarity_prob.report import METHOD_MEAN_PROB, METHOD_MEAN_SIM, run_similarity_report
 from ..core.similarity_prob.spec import TrackKey, format_group, parse_group
 from .similarity_common import FigureView, FuncWorker
 from .widgets import add_path_row, fixed_label
@@ -63,6 +63,18 @@ class SimilarityReportScreen(QWidget):
         self.figure = FigureView(240)
         pl.addWidget(self.figure)
         root.addWidget(pbox, 2)
+
+        # 確率の算出方法
+        mbox = QGroupBox("追跡ID単位の確率の算出方法")
+        ml = QVBoxLayout(mbox)
+        self.rb_mean_sim = QRadioButton("コサイン類似度の平均をもとに、追跡IDの組合せ単位の確率を算出")
+        self.rb_mean_prob = QRadioButton("コサイン類似度（画像ペア）ごとに確率を算出し、追跡IDの組合せ単位で確率を合成（確率の平均）")
+        mgrp = QButtonGroup(self)
+        for rb in (self.rb_mean_sim, self.rb_mean_prob):
+            mgrp.addButton(rb)
+            ml.addWidget(rb)
+        (self.rb_mean_prob if self.settings["method"] == METHOD_MEAN_PROB else self.rb_mean_sim).setChecked(True)
+        root.addWidget(mbox)
 
         # 同一人物の追跡ID情報
         gbox = QGroupBox("同一人物の追跡ID情報（レポート出力時に ini へ書き込み、次回起動時の既定にする）")
@@ -214,12 +226,14 @@ class SimilarityReportScreen(QWidget):
             QMessageBox.warning(self, TITLE, str(e))
             return
         self.settings.update(gallery_dir=d, source_mode="image" if image_mode else "track", source_track=self.track_edit.text(),
-                             source_image=self.image_edit.text(), same_line=self.same_edit.text())
+                             source_image=self.image_edit.text(), same_line=self.same_edit.text(),
+                             method=METHOD_MEAN_PROB if self.rb_mean_prob.isChecked() else METHOD_MEAN_SIM)
         save_similarity_report_settings(self.settings)
         params, groups, prior = self.params, [list(g) for g in self.groups], self.prior_spin.value()
+        method = self.settings["method"]
 
         def work(progress):
-            return run_similarity_report(d, src, params, groups, same_line, prior, progress)
+            return run_similarity_report(d, src, params, groups, same_line, prior, progress, method=method)
 
         for b in (self.btn_run, self.btn_back):
             b.setEnabled(False)

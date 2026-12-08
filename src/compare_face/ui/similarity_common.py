@@ -42,6 +42,15 @@ class FigureView(QWidget):
             self._canvas.deleteLater()
         self._canvas = FigureCanvasQTAgg(fig)
         self._lay.addWidget(self._canvas)
+        if getattr(fig, "probe", None) is not None:      # クリックした位置の横軸の値で縦線と値を出す
+            self._canvas.mpl_connect("button_press_event", self._on_click)
+
+    def _on_click(self, ev) -> None:
+        probe = getattr(ev.canvas.figure, "probe", None)
+        if probe is None or ev.button != 1 or ev.inaxes not in (probe.ax1, probe.ax2) or ev.xdata is None:
+            return
+        probe.show(ev.xdata)
+        ev.canvas.draw_idle()
 
     def clear(self) -> None:
         if self._canvas is not None:
