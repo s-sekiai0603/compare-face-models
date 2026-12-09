@@ -44,7 +44,7 @@ class TopScreen(QWidget):
             prob_layout.addWidget(b)
         layout.addWidget(prob_box)
         # 類似スコア（追跡ID × 追跡IDの画像の組の類似度を 1 つにまとめた値）の 2 画面も同じく 1 つのグループボックスに入れる
-        score_box = QGroupBox("類似スコア算出（平均値・中央値・上位k%平均・代表ベクトル）")
+        score_box = QGroupBox("類似スコア算出（最大値・平均値・中央値・上位k%平均・代表ベクトル）")
         score_layout = QVBoxLayout(score_box)
         btn_score_calc = QPushButton("類似スコア算出")
         btn_score_report = QPushButton("類似スコアレポート出力")

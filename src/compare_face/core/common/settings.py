@@ -274,14 +274,17 @@ def save_similarity_report_settings(settings: dict, path: Path = SIMILARITY_REPO
 # ---- 類似スコア算出画面・類似スコアレポート出力画面の設定（画面専用のファイル。入力内容を保存して次回起動時に復元する） ----
 SIMILARITY_SCORE_CALC_SETTINGS_PATH = PROJECT_ROOT / "similarity_score_calc_screen_setting.json"
 SIMILARITY_SCORE_CALC_DEFAULTS = {
-    "gallery_dir": "",        # 比較対象フォルダ
-    "groups_text": "",        # 同一人物の追跡ID情報（1 行 1 名）
+    "gallery_dir": "",        # 比較対象フォルダ（選ぶ一覧のカメラ → 動画 → 追跡ID もここから）
+    "persons": [],            # 同一人物の追跡ID情報（人物A〜E の 5 欄。1 欄 = 1 人。動画ファイル名は拡張子なし）
+    "person_nos": [],         # 人物A〜E で選んだ人物No（検証用人物の一覧。欄の中身が同じなら次回も選んだ状態で開く）
+    "group_input": "select",  # 人物A〜E の入れ方: select（カメラ → 動画 → 追跡ID から選ぶ）/ text（書く）
+    "groups_text": "",        # 以前の設定の同一人物の追跡ID情報（1 行 1 名。persons が空のときだけ初期値に使う）
     "source_mode": "track",   # track（検索元 = 追跡ID）/ image（検索元 = 顔画像）
-    "source_track": "",       # 検索元の追跡ID（カメラID|動画ファイル|追跡ID）
+    "source_track": "",       # 以前の設定の検索元の追跡ID（1 つ。source_tracks が空のときだけ初期値に使う）
     "source_image": "",       # 検索元の顔画像
     "same_line": "",          # 検索元が画像のときの、同一人物となるはずの追跡ID（1 行）
-    "all_sources": False,     # 検索元を含む行の追跡IDをすべて検索元にする
-    "topk_pct": 75.0,         # 上位k%平均の k
+    "source_tracks": [],      # 検索元の追跡ID（チェックしたもの。1 つずつ検索元にし、レポートは検索元ごとに別のファイル）
+    "topk_pcts": [50.0, 75.0, 90.0],   # 上位k%平均の k（3 つ）
     "merge_sec": 1.5,         # 代表ベクトルのマージ単位(秒)
     "last_result": "",        # 最後に保存した算出結果（レポート出力画面の既定）
 }
@@ -289,7 +292,8 @@ SIMILARITY_SCORE_REPORT_SETTINGS_PATH = PROJECT_ROOT / "similarity_score_report_
 SIMILARITY_SCORE_REPORT_DEFAULTS = {
     "result_path": "",        # 算出結果ファイル（空 = 算出画面で最後に保存したもの）
     "output_dir": "",         # Excel の出力先（空 = 比較対象フォルダ）
-    "topk_pct": 0.0,          # 上位k%平均の k（0 = 算出結果の k）
+    "topk_pcts": [],          # 上位k%平均の k（3 つ。空 = 算出結果の k）
+    "unit": "track",          # 単位: track（追跡ID単位）/ pair（画像ペア単位）
 }
 
 
