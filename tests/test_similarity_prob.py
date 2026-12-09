@@ -173,3 +173,69 @@ def test_fullwidth_dir_excluded(tmp_path):
     assert not in_fullwidth_dir(root / "別人" / "v1" / "5" / "a_face.jpg", root)    # 直上以外の階層は見ない
     assert not in_fullwidth_dir(root / "a_face.jpg", root)
     assert not in_fullwidth_dir(root / "Cam1" / "v1" / "5" / "a_face.jpg", root)
+
+
+def test_logistic_fit_and_prior_shift():
+    """ロジスティック回帰: 真の係数を回復する・事前確率の付け替えが効く・Beta と比較できる。"""
+    from compare_face.core.similarity_prob.logistic import LogisticParams, compare_models, fit_logistic
+    from compare_face.core.similarity_prob.logistic import probability as lg_prob
+    rng = np.random.default_rng(1)
+    same = np.clip(rng.normal(0.6, 0.12, 3000), -1, 1)
+    diff = np.clip(rng.normal(0.1, 0.12, 3000), -1, 1)
+    lg = fit_logistic(same, diff)
+    assert lg.w > 0 and lg.n_same == 3000 and lg.prior_train == pytest.approx(0.5)
+    # 等分散の正規分布なら logit P = (μ1−μ0)/σ²·s + … なので w ≈ 0.5/0.0144 ≈ 34.7、判別境界（P=0.5）は 2 つの平均の中点 0.35
+    assert abs(lg.w - 0.5 / 0.12 ** 2) < 4 and abs(-lg.b / lg.w - 0.35) < 0.02
+    p = lg_prob(np.array([-0.5, 0.0, 0.35, 0.9]), lg, 0.5)
+    assert np.all(np.diff(p) > 0) and p[0] < 0.01 and p[-1] > 0.99 and abs(p[2] - 0.5) < 0.1
+    # 事前確率が小さいほど確率が下がる。学習時と同じ事前確率なら付け替えは無し
+    assert lg_prob(0.35, lg, 0.001) < lg_prob(0.35, lg, 0.5) * 0.05
+    assert lg_prob(0.3, lg, lg.prior_train) == pytest.approx(1 / (1 + np.exp(-(lg.w * 0.3 + lg.b))))
+    # 同一 : 別人が 1 : 9 の学習でも、事前確率 0.5 に付け替えれば確率はほぼ変わらない（切片に比が混ざらない）
+    lg9 = fit_logistic(same[:300], diff[:2700])
+    assert lg9.prior_train == pytest.approx(0.1)
+    assert abs(float(lg_prob(0.35, lg9, 0.5)) - 0.5) < 0.15
+    # 完全に分離できるデータでも発散しない
+    sep = fit_logistic(np.full(10, 0.9), np.full(10, -0.5))
+    assert np.isfinite(sep.w) and sep.w > 0
+    with pytest.raises(ValueError):
+        fit_logistic([0.1, 0.2], [0.0, 0.1])
+    cmp = compare_models(same, diff, fit_beta(same), fit_beta(diff), lg)
+    assert set(cmp) == {"beta", "logistic"} and cmp["logistic"]["auc"] > 0.95
+    assert cmp["logistic"]["log_loss"] < 0.3 and cmp["beta"]["brier"] < 0.1
+    assert isinstance(lg, LogisticParams)
+
+
+def test_logistic_in_ini_param_calc_and_report(tmp_path):
+    from compare_face.core.similarity_prob.report import MODEL_BETA, MODEL_LOGISTIC
+    for t, (cam, v, st) in enumerate([("Cam1", "v1", 0), ("Cam2", "v2", 10), ("Cam2", "v3", 20), ("Cam1", "v1", 30), ("Cam1", "v1", 40), ("Cam2", "v2", 50)], 1):
+        _track(tmp_path, cam, v, t, start=st)
+    idx = TrackIndex(tmp_path)
+    models = (_MeanExtractor(), get_aligner("なし"))
+    groups = [parse_group("Cam1|v1.mp4|1&Cam2|v2.mp4|2&Cam2|v3.mp4|3"), parse_group("Cam1|v1.mp4|4&Cam1|v1.mp4|5")]
+    items = same_pairs(idx, groups) + suggest_diff_pairs(idx, groups, 50)
+    res = run_param_calc(tmp_path, items, groups, models=models, index=idx)
+    lg = res.params.logistic
+    assert lg is not None and lg.n_same == res.params.same.n and lg.n_diff == res.params.diff.n and res.comparison is not None
+    back = read_ini(res.ini_path)
+    assert back.logistic.w == pytest.approx(lg.w) and back.logistic.n_diff == lg.n_diff
+
+    src = TrackKey("Cam1", "v1", "1")
+    out_b, _, sc_b = run_similarity_report(tmp_path, src, models=models, model=MODEL_BETA)
+    out_l, _, sc_l = run_similarity_report(tmp_path, src, models=models, model=MODEL_LOGISTIC)
+    rb, rl = sc_b["全カメラ"], sc_l["全カメラ"]
+    assert [r.prob_beta for r in rb] == pytest.approx([r.prob_beta for r in rl])                  # 比較用の列はモデルの選択に依らない
+    assert [r.prob for r in rb] == pytest.approx([r.prob_beta for r in rb])
+    assert [r.prob for r in rl] == pytest.approx([r.prob_logistic for r in rl])
+    ws = openpyxl.load_workbook(out_l)["一覧"]
+    assert [c.value for c in ws[1]][-2:] == ["確率(Beta)", "確率(ロジスティック回帰)"]
+    assert ws.cell(2, 15).value is not None
+
+    # ロジスティック回帰を含まない古い ini: Beta は使えるが、ロジスティック回帰を選ぶとわかりやすいエラー
+    old = read_ini(res.ini_path)
+    old.logistic = None
+    write_ini(res.ini_path, old)
+    assert read_ini(res.ini_path).logistic is None
+    run_similarity_report(tmp_path, src, models=models, model=MODEL_BETA)
+    with pytest.raises(ValueError, match="ロジスティック回帰"):
+        run_similarity_report(tmp_path, src, models=models, model=MODEL_LOGISTIC)

@@ -15,6 +15,7 @@ import numpy as np
 
 from ..report.gallery import GalleryEntry, entry_seconds, load_entry
 from .beta import probability
+from .logistic import probability as logistic_probability
 from .chart import probability_chart, save_png
 from .compute import embed_tracks, load_models
 from .ini_io import ProbParams, default_ini_path, read_ini, write_ini
@@ -31,6 +32,10 @@ SOURCE_FACE_MAX = 10      # 比較元の追跡IDの顔画像として貼る最�
 TOP_SIM_RATIO2 = 0.5       # 「上位 50% の平均」の割合（一覧シートの列）
 TOP_SIM_RATIO = 0.7        # 「上位 70% の平均」の割合（画像ペアを類似度の高い順に並べた上位）
 TOP_FACE_MAX = 5          # 上位の比較対象 1 件あたりに貼る顔画像の最大枚数
+# 類似度 → 確率のモデル
+MODEL_BETA = "beta"              # Beta 分布の尤度比
+MODEL_LOGISTIC = "logistic"      # ロジスティック回帰（類似度のみ）
+MODEL_LABELS = {MODEL_BETA: "Beta 分布の尤度比", MODEL_LOGISTIC: "ロジスティック回帰（類似度のみ）"}
 METHOD_LABELS = {METHOD_MEAN_SIM: "コサイン類似度の平均から算出", METHOD_MEAN_PROB: "画像ペアごとの確率を合成（平均）"}
 
 
@@ -50,6 +55,8 @@ class ReportRow:
     top_prob: float = 0.0       # 上位 TOP_SIM_RATIO 平均類似度から出した確率
     top2_prob: float = 0.0      # 上位 TOP_SIM_RATIO2 平均類似度から出した確率
     n_pairs: int = 0            # 画像ペア数（比較元の画像数 × 追跡IDの画像数）
+    prob_beta: float | None = None       # Beta 尤度比での確率（prob と同じ算出方法。比較用）
+    prob_logistic: float | None = None   # ロジスティック回帰での確率（ini に無ければ None）
 
     @property
     def label(self) -> str:
@@ -72,25 +79,40 @@ def top_ratio_mean(sims, ratio: float = TOP_SIM_RATIO) -> float:
     return float(s[:max(int(np.ceil(len(s) * ratio)), 1)].mean())
 
 
+def prob_funcs(params: ProbParams) -> dict:
+    """モデル名 → 類似度（スカラー or 配列）から確率を返す関数（事前確率は params.prior）。ロジスティック回帰は ini にあるときだけ。"""
+    fs = {MODEL_BETA: lambda s: probability(s, params.same, params.diff, params.prior)}
+    if params.logistic is not None:
+        fs[MODEL_LOGISTIC] = lambda s: logistic_probability(s, params.logistic, params.prior)
+    return fs
+
+
 def compute_rows(index: TrackIndex, params: ProbParams, source_emb: np.ndarray, embs: dict[TrackKey, np.ndarray],
-                 same_keys: set[TrackKey], exclude: TrackKey | None, method: str = METHOD_MEAN_SIM) -> list[ReportRow]:
+                 same_keys: set[TrackKey], exclude: TrackKey | None, method: str = METHOD_MEAN_SIM,
+                 model: str = MODEL_BETA) -> list[ReportRow]:
     if method not in METHOD_LABELS:
         raise ValueError(f"確率の算出方法が不明です: {method}")
+    fs = prob_funcs(params)
+    if model not in fs:
+        raise ValueError("ini にロジスティック回帰のパラメータがありません。類似確率パラメータ算出画面で算出し直してください"
+                         if model == MODEL_LOGISTIC else f"確率のモデルが不明です: {model}")
+    f = fs[model]
+
+    def per_track(fn, sims) -> float:
+        return float(np.mean(fn(sims.ravel()))) if method == METHOD_MEAN_PROB else float(fn(float(sims.mean())))
+
     rows = []
     for k, e in embs.items():
         if exclude is not None and k == exclude:
             continue
         sims = source_emb @ e.T
         m = float(sims.mean())
-        if method == METHOD_MEAN_PROB:
-            prob = float(np.mean(probability(sims.ravel(), params.same, params.diff, params.prior)))
-        else:
-            prob = float(probability(m, params.same, params.diff, params.prior))
+        prob = per_track(f, sims)
         t1, t2 = top_ratio_mean(sims), top_ratio_mean(sims, TOP_SIM_RATIO2)
         rows.append(ReportRow(k, index.first_time.get(k, 0.0), e.shape[0], m, float(sims.max()), prob, k in same_keys,
                               float(sims.min()), float(np.median(sims)), t1, t2,
-                              float(probability(t1, params.same, params.diff, params.prior)),
-                              float(probability(t2, params.same, params.diff, params.prior)), int(sims.size)))
+                              float(f(t1)), float(f(t2)), int(sims.size),
+                              per_track(fs[MODEL_BETA], sims), per_track(fs[MODEL_LOGISTIC], sims) if MODEL_LOGISTIC in fs else None))
     return sorted(rows, key=lambda r: (r.first_time, r.key))
 
 
@@ -101,10 +123,11 @@ def report_filename(now: datetime) -> str:
 def run_similarity_report(gallery_dir: Path | str, source: TrackKey | Path | str, params: ProbParams | None = None,
                           groups: list[list[TrackKey]] | None = None, same_line: str = "", prior: float | None = None,
                           progress=lambda s: None, models=None, out_dir: Path | str | None = None,
-                          method: str = METHOD_MEAN_SIM):
+                          method: str = METHOD_MEAN_SIM, model: str = MODEL_BETA):
     """source = 追跡ID（TrackKey）または顔画像のパス。
     groups: 同一人物の追跡ID情報（レポート画面の一覧。出力時に ini へ書き戻す）。None なら ini の内容。
     method: 追跡ID単位の確率の算出方法（METHOD_MEAN_SIM / METHOD_MEAN_PROB）。
+    model: 類似度 → 確率のモデル（MODEL_BETA / MODEL_LOGISTIC）。レポートの確率はこのモデルの値。一覧シートには両方の確率を出す。
     same_line: 比較元が画像のときに同一人物となるはずの追跡ID（1 行）。比較元が追跡IDのときは groups のうち比較元を含む行が同一人物。
     戻り値: (出力 Excel のパス, {スコープ名: 統計}, スコープ名 → [ReportRow])"""
     gallery_dir = Path(gallery_dir)
@@ -140,7 +163,7 @@ def run_similarity_report(gallery_dir: Path | str, source: TrackKey | Path | str
     same_keys = {index.canonical(k) or k for k in same_keys}
 
     progress("確率を算出中…")
-    rows = compute_rows(index, params, source_emb, embs, same_keys, exclude, method)
+    rows = compute_rows(index, params, source_emb, embs, same_keys, exclude, method, model)
     scopes: dict[str, list[ReportRow]] = {}
     for cam in sorted({r.key.camera_id for r in rows}, key=str.lower):
         scopes[cam] = [r for r in rows if r.key.camera_id == cam]
@@ -155,7 +178,7 @@ def run_similarity_report(gallery_dir: Path | str, source: TrackKey | Path | str
     write_ini(ini, params)  # 追加・削除した同一人物の追跡ID情報を次回起動時の既定に残す
     out = Path(out_dir or gallery_dir) / report_filename(datetime.now())
     progress("チャートを作成し Excel に出力中…")
-    write_excel(out, src_label, params, scopes, stats, same_keys, method, source_faces, faces)
+    write_excel(out, src_label, params, scopes, stats, same_keys, method, source_faces, faces, model)
     progress(f"出力しました: {out}")
     return out, stats, scopes
 
@@ -220,7 +243,7 @@ def _add_faces(ws, tmp: Path, paths: list, col: int, row: int, height: int, gap:
 
 def write_excel(path: Path, src_label: str, params: ProbParams, scopes: dict[str, list[ReportRow]], stats: dict,
                 same_keys: set[TrackKey], method: str = METHOD_MEAN_SIM, source_faces: list | None = None,
-                faces: dict | None = None) -> None:
+                faces: dict | None = None, model: str = MODEL_BETA) -> None:
     from openpyxl import Workbook
     from openpyxl.drawing.image import Image as XLImage
     from openpyxl.styles import Alignment, Font
@@ -231,9 +254,12 @@ def write_excel(path: Path, src_label: str, params: ProbParams, scopes: dict[str
     ws["A1"] = "類似確率レポート"
     ws["A1"].font = Font(bold=True, size=14)
     info = [("比較元", src_label), ("特徴量モデル", params.feature_model), ("ランドマークモデル", params.landmark_model),
-            ("事前確率", round(params.prior, 6)), ("確率の算出方法", METHOD_LABELS[method]),
+            ("事前確率", round(params.prior, 6)), ("確率の算出方法", METHOD_LABELS[method]), ("確率のモデル", MODEL_LABELS[model]),
             ("Beta(同一)", f"α={params.same.alpha:.4f}, β={params.same.beta:.4f} (n={params.same.n})"),
             ("Beta(別人)", f"α={params.diff.alpha:.4f}, β={params.diff.beta:.4f} (n={params.diff.n})")]
+    if params.logistic is not None:
+        lg = params.logistic
+        info.append(("ロジスティック回帰", f"w={lg.w:.4f}, b={lg.b:.4f} (同一 {lg.n_same} / 別人 {lg.n_diff}、学習時の事前確率 {lg.prior_train:.4f})"))
     for i, (a, b) in enumerate(info, 3):
         ws.cell(i, 1, a).font = Font(bold=True)
         ws.cell(i, 2, b)
@@ -292,16 +318,17 @@ def write_excel(path: Path, src_label: str, params: ProbParams, scopes: dict[str
         ls = wb.create_sheet("一覧")
         for j, h in enumerate(["カメラID", "動画ファイル", "追跡ID", "登場時刻(最早)", "画像数", "同一人物指定", "平均類似度",
                                   f"上位{TOP_SIM_RATIO:.0%}平均類似度", f"上位{TOP_SIM_RATIO2:.0%}平均類似度", "最大類似度", "確率",
-                                  f"上位{TOP_SIM_RATIO:.0%}平均類似度の確率", f"上位{TOP_SIM_RATIO2:.0%}平均類似度の確率"], 1):
+                                  f"上位{TOP_SIM_RATIO:.0%}平均類似度の確率", f"上位{TOP_SIM_RATIO2:.0%}平均類似度の確率",
+                                  "確率(Beta)", "確率(ロジスティック回帰)"], 1):
             ls.cell(1, j, h).font = Font(bold=True)
         for i, r in enumerate(scopes[ALL_LABEL], 2):
             t = datetime.fromtimestamp(r.first_time).strftime("%Y/%m/%d %H:%M:%S") if r.first_time > 1e9 else f"{r.first_time:.1f}s"
             for j, v in enumerate([r.key.camera_id, r.key.video_name + ".mp4", r.key.track_id, t, r.n_images,
-                                   "○" if r.is_same else "", r.mean_sim, r.top_mean_sim, r.top2_mean_sim, r.max_sim, r.prob, r.top_prob, r.top2_prob], 1):
+                                   "○" if r.is_same else "", r.mean_sim, r.top_mean_sim, r.top2_mean_sim, r.max_sim, r.prob, r.top_prob, r.top2_prob, r.prob_beta, r.prob_logistic], 1):
                 c = ls.cell(i, j, v)
                 if isinstance(v, float):
                     c.number_format = "0.0000"
-        for col, w in zip("ABCDEFGHIJKLM", (10, 26, 10, 22, 8, 12, 12, 18, 18, 12, 10, 22, 22)):
+        for col, w in zip("ABCDEFGHIJKLMNO", (10, 26, 10, 22, 8, 12, 12, 18, 18, 12, 10, 22, 22, 12, 22)):
             ls.column_dimensions[col].width = w
         ls.freeze_panes = "A2"
         path.parent.mkdir(parents=True, exist_ok=True)

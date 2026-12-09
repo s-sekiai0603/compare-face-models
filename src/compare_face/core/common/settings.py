@@ -240,6 +240,7 @@ SIMILARITY_REPORT_DEFAULTS = {
     "source_image": "",       # 比較元の顔画像
     "same_line": "",          # 比較元が画像のときの、同一人物となるはずの追跡ID（1 行）
     "method": "mean_sim",     # 追跡ID単位の確率の算出方法（mean_sim = 類似度の平均から / mean_prob = 画像ペアごとの確率を合成）
+    "model": "beta",          # 類似度 → 確率のモデル（beta = Beta 尤度比 / logistic = ロジスティック回帰）
 }
 
 

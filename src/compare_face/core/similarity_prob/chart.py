@@ -8,6 +8,7 @@ from matplotlib import rc_context
 from matplotlib.figure import Figure
 
 from .beta import BetaParams, to_unit
+from .logistic import LogisticParams
 
 _JP_FONTS = ["Yu Gothic", "Meiryo", "MS Gothic", "Noto Sans CJK JP", "IPAexGothic"]
 
@@ -27,8 +28,8 @@ def _fig(w: float, h: float) -> Figure:
 class ChartProbe:
     """beta_chart の上下 2 段のグラフに、指定したコサイン類似度の縦線と、その値での確率密度・確率を出す。"""
 
-    def __init__(self, ax1, ax2, same: BetaParams, diff: BetaParams, prior: float | None):
-        self.ax1, self.ax2, self.same, self.diff, self.prior = ax1, ax2, same, diff, prior
+    def __init__(self, ax1, ax2, same: BetaParams, diff: BetaParams, prior: float | None, logistic: LogisticParams | None = None):
+        self.ax1, self.ax2, self.same, self.diff, self.prior, self.logistic = ax1, ax2, same, diff, prior, logistic
         self._artists: list = []
 
     def show(self, sim: float) -> None:
@@ -45,7 +46,10 @@ class ChartProbe:
             if ax is not None:
                 self._artists.append(ax.axvline(sim, color="black", lw=1.2, ls="--", zorder=6))
         if self.prior is not None:
-            lines.append(f"同一人物の確率 {float(probability(sim, self.same, self.diff, self.prior)):.3f}")
+            lines.append(f"同一人物の確率(Beta) {float(probability(sim, self.same, self.diff, self.prior)):.3f}")
+            if self.logistic is not None:
+                from .logistic import probability as lg_probability
+                lines.append(f"同一人物の確率(ロジスティック) {float(lg_probability(sim, self.logistic, self.prior)):.3f}")
         # 縦線が右半分にあるときは枠を左上、左半分にあるときは右上に出して、線と重ならないようにする
         left = sim > 0
         self._artists.append(self.ax1.text(0.02 if left else 0.98, 0.97, "\n".join(lines), transform=self.ax1.transAxes,
@@ -53,8 +57,10 @@ class ChartProbe:
                                            bbox=dict(boxstyle="round", fc="white", ec="#555555", alpha=0.95)))
 
 
-def beta_chart(same: BetaParams, diff: BetaParams, sims_same, sims_diff, prior: float | None = None) -> Figure:
-    """パラメータ確認用: 同一 / 別人の類似度ヒストグラム + 推定した Beta 分布 + 類似度→確率の曲線。"""
+def beta_chart(same: BetaParams, diff: BetaParams, sims_same, sims_diff, prior: float | None = None,
+               logistic: LogisticParams | None = None) -> Figure:
+    """パラメータ確認用: 同一 / 別人の類似度ヒストグラム + 推定した Beta 分布 + 類似度→確率の曲線。
+    logistic があれば、類似度→確率の曲線にロジスティック回帰の曲線を重ねて Beta と比べられるようにする。"""
     with rc_context({"font.family": _fonts(), "axes.unicode_minus": False}):
         fig = _fig(8.5, 6.2)
         ax1 = fig.add_subplot(2, 1, 1)
@@ -73,14 +79,18 @@ def beta_chart(same: BetaParams, diff: BetaParams, sims_same, sims_diff, prior: 
         ax1.grid(alpha=0.3)
         if prior is not None:
             from .beta import probability
-            ax2.plot(xs, probability(xs, same, diff, prior), color="#2c7fb8", lw=2)
+            ax2.plot(xs, probability(xs, same, diff, prior), color="#2c7fb8", lw=2, label="Beta 尤度比")
+            if logistic is not None:
+                from .logistic import probability as lg_probability
+                ax2.plot(xs, lg_probability(xs, logistic, prior), color="#e67e22", lw=2, ls="--", label="ロジスティック回帰")
+                ax2.legend(fontsize=8, loc="center left")
             ax2.set_ylim(-0.02, 1.02)
             ax2.set_xlabel("コサイン類似度")
             ax2.set_ylabel("同一人物である確率")
             ax2.set_title(f"類似度 → 確率（事前確率 {prior:.3f}）")
             ax2.grid(alpha=0.3)
         fig.tight_layout(h_pad=3.0)
-        fig.probe = ChartProbe(ax1, ax2 if prior is not None else None, same, diff, prior)   # クリックで縦線と値を出す（FigureView が呼ぶ）
+        fig.probe = ChartProbe(ax1, ax2 if prior is not None else None, same, diff, prior, logistic)   # クリックで縦線と値を出す（FigureView が呼ぶ）
         return fig
 
 
