@@ -33,6 +33,20 @@ FACE_PER_ROW = 10   # 顔画像を 1 行に並べる最大枚数（超えると�
 FACE_GAP = 4
 
 
+def _logistic_text(p, comparison: dict | None) -> str:
+    """ロジスティック回帰の推定結果と、Beta との比較（学習に使った画像ペアでの値。参考）。"""
+    lg = p.logistic
+    if lg is None:
+        return ""
+    text = (f"ロジスティック回帰（類似度のみ）: logit P = {lg.w:.4f}·s {lg.b:+.4f}  "
+            f"画像ペア 同一 {lg.n_same} / 別人 {lg.n_diff}（学習時の事前確率 {lg.prior_train:.4f}。確率を出すときは事前確率に付け替え）")
+    if comparison:
+        b, g = comparison["beta"], comparison["logistic"]
+        text += (f"\nBeta と比較（学習データ・事前確率は学習時の比。参考値）  対数損失 Beta {b['log_loss']:.4f} / ロジスティック {g['log_loss']:.4f}"
+                 f"　Brier Beta {b['brier']:.4f} / ロジスティック {g['brier']:.4f}　AUC Beta {b['auc']:.4f} / ロジスティック {g['auc']:.4f}")
+    return text
+
+
 def _summary_box() -> QPlainTextEdit:
     """件数等の情報を出す、折り返し・スクロールできる読み取り専用のテキストエリア。"""
     box = QPlainTextEdit()
@@ -582,6 +596,7 @@ class SimilarityParamScreen(QWidget):
         self.result_label.setText(
             f"同一人物: Beta(α={p.same.alpha:.4f}, β={p.same.beta:.4f})  類似度 平均 {p.same.mean:.4f} / 標準偏差 {p.same.std:.4f} / 画像ペア {p.same.n} 件（{r.n_same_pairs} 組合せ）\n"
             f"別人: Beta(α={p.diff.alpha:.4f}, β={p.diff.beta:.4f})  類似度 平均 {p.diff.mean:.4f} / 標準偏差 {p.diff.std:.4f} / 画像ペア {p.diff.n} 件（{r.n_diff_pairs} 組合せ）\n"
+            f"{_logistic_text(p, r.comparison)}\n"
             f"事前確率 {p.prior:.4f}　出力: {r.ini_path}")
-        self.figure.set_figure(beta_chart(p.same, p.diff, r.sims_same, r.sims_diff, p.prior))
+        self.figure.set_figure(beta_chart(p.same, p.diff, r.sims_same, r.sims_diff, p.prior, p.logistic))
         QMessageBox.information(self, TITLE, f"パラメータを算出し ini に出力しました。\n{r.ini_path}")

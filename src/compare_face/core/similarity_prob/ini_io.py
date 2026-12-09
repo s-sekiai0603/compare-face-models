@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .beta import BetaParams
+from .logistic import LogisticParams
 from .spec import TrackKey, format_group, parse_group
 
 INI_NAME = "similarity_prob_params.ini"
@@ -23,6 +24,7 @@ class ProbParams:
     feature_model: str = ""
     landmark_model: str = ""
     groups: list[list[TrackKey]] = field(default_factory=list)
+    logistic: LogisticParams | None = None    # 古い ini には無い（None）
 
 
 def default_ini_path(gallery_dir: Path | str) -> Path:
@@ -44,11 +46,21 @@ def _get_beta(p, sec: str) -> BetaParams:
     return BetaParams(float(s["alpha"]), float(s["beta"]), int(s.get("n", 0)), float(s.get("mean", 0)), float(s.get("std", 0)))
 
 
+def _get_logistic(p) -> LogisticParams | None:
+    if not p.has_section("logistic"):
+        return None
+    s = p["logistic"]
+    return LogisticParams(float(s["w"]), float(s["b"]), int(s.get("n_same", 0)), int(s.get("n_diff", 0)))
+
+
 def write_ini(path: Path | str, params: ProbParams) -> None:
     p = _parser()
     p["model"] = {"feature": params.feature_model, "landmark": params.landmark_model}
     _put_beta(p, "beta_same", params.same)
     _put_beta(p, "beta_diff", params.diff)
+    if params.logistic is not None:
+        lg = params.logistic
+        p["logistic"] = {"w": repr(lg.w), "b": repr(lg.b), "n_same": str(lg.n_same), "n_diff": str(lg.n_diff)}
     p["prior"] = {"value": repr(float(params.prior))}
     p["same_person"] = {"count": str(len(params.groups)), **{f"g{i}": format_group(g) for i, g in enumerate(params.groups, 1)}}
     path = Path(path)
@@ -76,6 +88,6 @@ def read_ini(path: Path | str) -> ProbParams:
             same=_get_beta(p, "beta_same"), diff=_get_beta(p, "beta_diff"),
             prior=float(p["prior"]["value"]) if p.has_section("prior") else 0.5,
             feature_model=p.get("model", "feature", fallback=""), landmark_model=p.get("model", "landmark", fallback=""),
-            groups=groups)
+            groups=groups, logistic=_get_logistic(p))
     except (KeyError, ValueError, configparser.Error) as e:
         raise ValueError(f"ini を読み込めません（{path.name}）: {e}") from e

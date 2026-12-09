@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 from ..core.common.settings import load_similarity_report_settings, save_similarity_report_settings
 from ..core.similarity_prob.chart import beta_chart
 from ..core.similarity_prob.ini_io import ProbParams, default_ini_path, read_ini
-from ..core.similarity_prob.report import METHOD_MEAN_PROB, METHOD_MEAN_SIM, run_similarity_report
+from ..core.similarity_prob.report import METHOD_MEAN_PROB, METHOD_MEAN_SIM, MODEL_BETA, MODEL_LOGISTIC, run_similarity_report
 from ..core.similarity_prob.spec import TrackKey, format_group, parse_group
 from .similarity_common import FigureView, FuncWorker
 from .widgets import add_path_row, fixed_label
@@ -63,6 +63,18 @@ class SimilarityReportScreen(QWidget):
         self.figure = FigureView(240)
         pl.addWidget(self.figure)
         root.addWidget(pbox, 2)
+
+        # 類似度 → 確率のモデル（Beta とロジスティック回帰を切り替えて比べる。一覧シートには両方の確率を出す）
+        obox = QGroupBox("類似度 → 確率のモデル（Excel の「一覧」シートには両方の確率を出力）")
+        ol = QVBoxLayout(obox)
+        self.rb_beta = QRadioButton("Beta 分布の尤度比")
+        self.rb_logistic = QRadioButton("ロジスティック回帰（類似度のみ）")
+        ogrp = QButtonGroup(self)
+        for rb in (self.rb_beta, self.rb_logistic):
+            ogrp.addButton(rb)
+            ol.addWidget(rb)
+        (self.rb_logistic if self.settings["model"] == MODEL_LOGISTIC else self.rb_beta).setChecked(True)
+        root.addWidget(obox)
 
         # 確率の算出方法
         mbox = QGroupBox("追跡ID単位の確率の算出方法")
@@ -172,13 +184,19 @@ class SimilarityReportScreen(QWidget):
                 QMessageBox.warning(self, TITLE, str(e))
             return
         p = self.params
+        self.rb_logistic.setEnabled(p.logistic is not None)      # 古い ini（ロジスティック回帰なし）は Beta のみ
+        if p.logistic is None:
+            self.rb_beta.setChecked(True)
         self.groups = [list(g) for g in p.groups]
         self.prior_spin.setValue(min(max(p.prior, 0.0001), 0.9999))
         self.param_label.setText(
             f"同一人物: Beta(α={p.same.alpha:.4f}, β={p.same.beta:.4f})  類似度 平均 {p.same.mean:.4f} / 標準偏差 {p.same.std:.4f} / 画像ペア {p.same.n} 件\n"
             f"別人: Beta(α={p.diff.alpha:.4f}, β={p.diff.beta:.4f})  類似度 平均 {p.diff.mean:.4f} / 標準偏差 {p.diff.std:.4f} / 画像ペア {p.diff.n} 件\n"
-            f"特徴量: {p.feature_model} / ランドマーク: {p.landmark_model}")
-        self.figure.set_figure(beta_chart(p.same, p.diff, [], [], self.prior_spin.value()))
+            + (f"ロジスティック回帰: logit P = {p.logistic.w:.4f}·s {p.logistic.b:+.4f}（画像ペア 同一 {p.logistic.n_same} / 別人 {p.logistic.n_diff}、"
+               f"学習時の事前確率 {p.logistic.prior_train:.4f}）\n" if p.logistic is not None else
+               "ロジスティック回帰: （ini に無い。パラメータ算出画面で算出し直すと使えます）\n")
+            + f"特徴量: {p.feature_model} / ランドマーク: {p.landmark_model}")
+        self.figure.set_figure(beta_chart(p.same, p.diff, [], [], self.prior_spin.value(), p.logistic))
         self._refresh_groups()
 
     def _refresh_groups(self) -> None:
@@ -227,13 +245,14 @@ class SimilarityReportScreen(QWidget):
             return
         self.settings.update(gallery_dir=d, source_mode="image" if image_mode else "track", source_track=self.track_edit.text(),
                              source_image=self.image_edit.text(), same_line=self.same_edit.text(),
-                             method=METHOD_MEAN_PROB if self.rb_mean_prob.isChecked() else METHOD_MEAN_SIM)
+                             method=METHOD_MEAN_PROB if self.rb_mean_prob.isChecked() else METHOD_MEAN_SIM,
+                             model=MODEL_LOGISTIC if self.rb_logistic.isChecked() else MODEL_BETA)
         save_similarity_report_settings(self.settings)
         params, groups, prior = self.params, [list(g) for g in self.groups], self.prior_spin.value()
-        method = self.settings["method"]
+        method, model = self.settings["method"], self.settings["model"]
 
         def work(progress):
-            return run_similarity_report(d, src, params, groups, same_line, prior, progress, method=method)
+            return run_similarity_report(d, src, params, groups, same_line, prior, progress, method=method, model=model)
 
         for b in (self.btn_run, self.btn_back):
             b.setEnabled(False)
