@@ -286,6 +286,9 @@ SIMILARITY_SCORE_CALC_DEFAULTS = {
     "source_tracks": [],      # 検索元の追跡ID（チェックしたもの。1 つずつ検索元にし、レポートは検索元ごとに別のファイル）
     "topk_pcts": [50.0, 75.0, 90.0],   # 上位k%平均の k（3 つ）
     "merge_sec": 1.5,         # 代表ベクトルのマージ単位(秒)
+    "min_aspect_on": False,   # 顔の縦横比率（顔枠の横÷縦）を使うか（既定は使わない）
+    "min_aspect": 0.48,       # 顔の縦横比率の下限（これ未満の顔画像を使わない。チェックを入れたときだけ使う）
+    "target_book_on": False,  # 検索先を Excel（検証用人物の洗い出し【統合】.xlsx）の人物の追跡IDだけにするか（既定は全追跡ID）
     "last_result": "",        # 最後に保存した算出結果（レポート出力画面の既定）
 }
 SIMILARITY_SCORE_REPORT_SETTINGS_PATH = PROJECT_ROOT / "similarity_score_report_screen_setting.json"

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView, QButtonGroup, QComboBox, QDoubleSpinBox, QFileDialog, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
+    QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
     QFrame, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QRadioButton, QScrollArea, QTableWidget, QTableWidgetItem, QVBoxLayout,
     QWidget,
 )
@@ -21,7 +21,7 @@ from ..core.common.settings import load_similarity_score_calc_settings, save_sim
 from ..core.similarity_prob.compute import FEATURE_MODEL, LANDMARK_MODEL
 from ..core.report.gallery import EXCLUDED_DIR_NAMES, QUERY_SETS_DIR_NAME
 from ..core.similarity_prob.spec import TrackKey, parse_group
-from ..core.similarity_score.calc import ADOPT_TEXT, run_score_calc
+from ..core.similarity_score.calc import ADOPT_TEXT, DEFAULT_MIN_ASPECT, check_min_aspect, run_score_calc
 from ..core.similarity_score.chart import pair_preview_figure, pair_same_rows, preview_figure, same_rank_rows
 from ..core.similarity_score.person_book import PERSON_BOOK_NAME, Person, PersonTrack, person_book_path, read_person_book
 from ..core.similarity_score.result import ScoreResult
@@ -270,6 +270,34 @@ class SimilarityScoreCalcScreen(QWidget):
         prow.addStretch()
         root.addLayout(prow)
 
+        # 顔の縦横比率（顔枠の横÷縦）: チェックを入れると下限を入れられる（既定は使わない・下限 0.48）
+        arow = QHBoxLayout()
+        self.aspect_check = QCheckBox("顔の縦横比率（顔枠の横÷縦）")
+        self.aspect_check.setChecked(bool(self.settings.get("min_aspect_on")))
+        self.aspect_edit = QLineEdit(self._aspect_text(self.settings.get("min_aspect")))
+        self.aspect_edit.setFixedWidth(70)
+        self.aspect_edit.setToolTip("顔検出の顔枠の 幅(px) ÷ 高さ(px) がこの値未満の顔画像を、検索元・同一人物・他人のすべてで使わない")
+        self.aspect_edit.setEnabled(self.aspect_check.isChecked())
+        self.aspect_check.toggled.connect(self.aspect_edit.setEnabled)
+        arow.addWidget(self.aspect_check)
+        arow.addWidget(self.aspect_edit)
+        arow.addWidget(QLabel("未満の顔画像を使わない（検索元・同一人物・他人のすべてに当てる）"))
+        arow.addStretch()
+        root.addLayout(arow)
+
+        # 検索先: チェックを入れると Excel（検証用人物の一覧）の人物の追跡IDだけ（既定は比較対象フォルダの全追跡ID）
+        trow = QHBoxLayout()
+        self.book_check = QCheckBox(f"Excel を対象にする（検索先を「{PERSON_BOOK_NAME}」の人物の追跡IDだけにする）")
+        self.book_check.setChecked(bool(self.settings.get("target_book_on")))
+        self.book_check.setToolTip("オン: 比較対象フォルダの検証用人物の一覧に載っている追跡ID（と人物A〜E・同一人物に入れた追跡ID）だけを検索先にする。\n"
+                                   "オフ: 比較対象フォルダの全追跡IDを検索先にする。\n"
+                                   "どちらでも追跡IDごとのスコアは同じ。他人と比べて出す値（順位・他人の最高との差・カメラごとの件数や平均）と"
+                                   "総追跡ID数が変わる")
+        trow.addWidget(self.book_check)
+        trow.addWidget(QLabel("オフ = 比較対象フォルダの全追跡ID"))
+        trow.addStretch()
+        root.addLayout(trow)
+
         row = QHBoxLayout()
         self.btn_calc = QPushButton("算出")
         self.btn_back = QPushButton("戻る")
@@ -329,6 +357,15 @@ class SimilarityScoreCalcScreen(QWidget):
                                            "顔画像 (*_face.jpg)")
         if f:
             self.image_edit.setText(f)
+
+    @staticmethod
+    def _aspect_text(value) -> str:
+        """設定の縦横比率の下限を欄の文字に（読めない値なら既定の 0.48）。"""
+        try:
+            v = check_min_aspect(value)
+        except ValueError:
+            v = None
+        return f"{v if v is not None else DEFAULT_MIN_ASPECT:g}"
 
     def _update_enabled(self) -> None:
         t = self.rb_track.isChecked()
@@ -551,6 +588,14 @@ class SimilarityScoreCalcScreen(QWidget):
                 if not src:
                     raise ValueError("検索元の追跡IDを 1 つ以上チェックしてください（一覧は人物A〜E に入れた追跡ID）")
             ks = k_values(self.k_spins)
+            aspect_on = self.aspect_check.isChecked()
+            min_aspect = check_min_aspect(self.aspect_edit.text()) if aspect_on else None
+            if aspect_on and min_aspect is None:
+                raise ValueError(f"顔の縦横比率の下限を入れてください（例: {DEFAULT_MIN_ASPECT:g}）")
+            book_on = self.book_check.isChecked()
+            target_book = person_book_path(d) if book_on else None
+            if target_book is not None and not target_book.is_file():
+                raise ValueError(f"比較対象フォルダに「{PERSON_BOOK_NAME}」がありません（Excel を対象にするときに使う）。\n{target_book}")
         except ValueError as e:
             QMessageBox.warning(self, TITLE, str(e))
             return
@@ -559,11 +604,13 @@ class SimilarityScoreCalcScreen(QWidget):
                              person_nos=[cb.currentData() for cb in self.person_no_combos],
                              group_input="text" if self.rb_text.isChecked() else "select", source_mode="image" if image_mode else "track",
                              source_tracks=self._checked_texts(), source_image=self.image_edit.text(), same_line=self.same_edit.text(),
-                             topk_pcts=list(ks), merge_sec=merge_sec)
+                             topk_pcts=list(ks), merge_sec=merge_sec, min_aspect_on=aspect_on, target_book_on=book_on)
+        if min_aspect is not None:
+            self.settings["min_aspect"] = min_aspect
         save_similarity_score_calc_settings(self.settings)
 
         def work(progress):
-            return run_score_calc(d, src, groups, same, False, ks, merge_sec, progress)
+            return run_score_calc(d, src, groups, same, False, ks, merge_sec, progress, min_aspect=min_aspect, target_book=target_book)
 
         for b in (self.btn_calc, self.btn_back):
             b.setEnabled(False)
@@ -607,12 +654,14 @@ class SimilarityScoreCalcScreen(QWidget):
             cb.blockSignals(False)
         self._show()
         msg = f"算出結果を保存しました。\n{path}\n\n類似スコアレポート出力で Excel にできます。"
+        if res.target_text:
+            msg += f"\n\n検索先: {res.target_text}"
         if res.skipped_sources:
-            msg += (f"\n\n検索元にできなかった追跡ID（{res.th_text(min(res.thresholds))}の採用画像が無いので飛ばした。ほかの検索元は算出した）:\n"
+            msg += (f"\n\n検索元にできなかった追跡ID（{res.need_text()}の採用画像が無いので飛ばした。ほかの検索元は算出した）:\n"
                     + "\n".join(res.skipped_sources))
         missing = [m for m in res.missing if m not in res.skipped_sources]
         if missing:
-            msg += (f"\n\n比較対象フォルダに{res.th_text(min(res.thresholds))}の採用画像が無い追跡ID（同一人物・検索元に入れていない）:\n"
+            msg += (f"\n\n比較対象フォルダに{res.need_text()}の採用画像が無い追跡ID（同一人物・検索元に入れていない）:\n"
                     + "\n".join(missing))
         QMessageBox.information(self, TITLE, msg)
 
