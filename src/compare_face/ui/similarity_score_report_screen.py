@@ -167,6 +167,8 @@ class SimilarityScoreReportScreen(QWidget):
         self.info.setText(f"算出日時: {res.created}\n比較対象フォルダ: {res.gallery_dir}\n検索元: "
                           + "、".join(s.label for s in res.sources)
                           + f"\n特徴量: {res.feature_model} / ランドマーク: {res.landmark_model}\n{counts}\n"
+                          + (f"検索先: {res.target_text}\n" if res.target_text else "")
+                          + (f"顔の縦横比率: {res.min_aspect:g} 未満の顔画像は使わない\n" if res.min_aspect is not None else "") +
                           f"算出時の k: {' / '.join(f'{k:g}' for k in res.topk_pcts)}% / "
                           f"代表ベクトルのマージ単位: {res.merge_sec:g} 秒（マージ単位は算出画面で変える）")
         subs = [res.subset(si) for si in range(len(res.sources))]       # 検索元ごとのファイル

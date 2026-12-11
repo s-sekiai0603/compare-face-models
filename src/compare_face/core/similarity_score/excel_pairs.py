@@ -25,7 +25,8 @@ from openpyxl.utils import get_column_letter
 
 from .excel import (
     ACCENT, BAD_FILL, CENTER, G0, GOOD_FILL, HEAD_FILL, INK, INK2, LEFT_HEADS, OTHER, SAME_MARKERS, SUM_LEFT_WIDTHS, FRAME_TH,
-    _finish_sheets, _postprocess, Font, _new_workbook, list_sheet_name, _scatter, _series, _th_title, _th_word, _tid, _TimeAxis, _Writer,
+    _finish_sheets, _postprocess, Font, _new_workbook, list_sheet_name, _scatter, _scope_note, _series, _th_title, _th_word, _tid,
+    _TimeAxis, _Writer,
 )
 from .result import ScoreResult
 from .scores import pair_same_stats, ranks_among_others
@@ -238,7 +239,8 @@ class _PairWriter(_Writer):
         ws, r = self.dist_sheet(SHEET_DIST, f"画像ペアの類似度の分布図（{_th_title(res)}）", self.legend_items(), groups)
         w = _th_word(res)
         for t in ["1 点 = 画像ペア 1 組（検索元の画像 1 枚 × 検索先の画像 1 枚）。横 = 検索先の画像の時刻、縦 = 類似度（平均値などにまとめない）",
-                  f"顔の高さ: その高さ{w}画像だけを、検索元・同一人物・他人のすべてで使う（追跡ID単位と同じ）。総追跡ID数 = その高さ{w}画像のある追跡ID",
+                  f"顔の高さ: その高さ{w}画像だけを、検索元・同一人物・他人のすべてで使う（追跡ID単位と同じ）。総追跡ID数 = その高さ{w}画像のある追跡ID"
+                  f"{_scope_note(res)}",
                   "段 = 検索先が映ったカメラ。○ = そのカメラの他人の画像ペアの中で類似度が一番高いもの、破線 = その類似度、"
                   "点線 = そのカメラの他人の画像ペアすべての平均。赤の縦の点線 = 検索元の追跡IDの時刻（自分とは比べないので点は無い）"]:
             ws.cell(r, 2, t).font = Font(size=10)

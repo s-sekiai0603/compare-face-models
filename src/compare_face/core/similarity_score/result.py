@@ -4,6 +4,9 @@ r"""類似スコアの算出結果（類似スコア算出画面が保存し、�
 上位k%平均の k を変えられる（代表ベクトルのまとめる秒数は特徴量が要るので算出時に決まる）。
 版 2 から、画像ペア単位で出すための画像表（img_*）と画像ペアの類似度（Block の src_img / pair_img / pair_mat）も持ち、
 顔の高さは閾値「以上」（類似確率と同じ）。版 1（以前の算出結果）は閾値を「超える」で、画像ペア単位では出せない。
+顔の縦横比率（min_aspect）は版を変えずに足した項目で、以前の算出結果には無い（読み込むと None = 使っていない）。
+検索先の範囲（target_text。Excel の人物にしたときの説明）も版を変えずに足した項目で、以前の算出結果は空 = 全追跡ID。
+この 2 つは使ったときだけファイルに書く（既定の設定の算出結果は、項目を知らない以前のツールでも読める）。
 版 3 から、上位k%平均の k を 3 つ（topk_pcts）持ち、画像表に比較対象フォルダからの相対パス（img_rel。サマリに検索元の画像を
 貼るため）も持つ。版 2 以前は k が 1 つ（topk_pct）なので、読み込むと k は既定の 3 つ（DEFAULT_TOPK_PCTS）にする
 （組の類似度を持つので、どの k でも出せる）。版 2 の画像のパスは、比較対象フォルダからファイル名で探す（image_paths）。
@@ -61,11 +64,13 @@ class ScoreResult:
     topk_pcts: tuple                   # 上位k%平均の k（3 つ。算出時の指定 = レポート出力の既定）
     merge_sec: float
     thresholds: tuple = THRESHOLDS
+    min_aspect: float | None = None    # 顔の縦横比率（顔枠の横÷縦）の下限。これ未満の画像は使っていない。None = 使わない（以前の算出結果も None）
+    target_text: str = ""              # 検索先を Excel の人物に絞ったときの説明（空 = 比較対象フォルダの全追跡ID。以前の算出結果も空）
     tracks: list[TrackInfo] = field(default_factory=list)
     sources: list[SourceInfo] = field(default_factory=list)
     groups_text: str = ""              # 同一人物の追跡ID情報（1 行 1 名）
     same_text: str = ""                # 検索元が画像のときに指定した、同一人物となるはずの追跡ID（1 行）
-    counts: dict = field(default_factory=dict)       # 閾値(文字列) → {"images": 画像数, "tracks": 追跡ID数}（比較対象フォルダ全体）
+    counts: dict = field(default_factory=dict)       # 閾値(文字列) → {"images": 画像数, "tracks": 追跡ID数}（検索先全体。既定は比較対象フォルダ全体）
     missing: list[str] = field(default_factory=list)  # 指定したが比較対象フォルダに閾値以上の採用画像が無かった追跡ID
     skipped_sources: list[str] = field(default_factory=list)  # 検索元に選んだが閾値以上の採用画像が無いので飛ばした追跡ID
     version: int = RESULT_VERSION                     # 1 = 以前の算出結果（閾値を超える・画像ペアのデータなし）
@@ -118,6 +123,11 @@ class ScoreResult:
     def th_text(self, th: float) -> str:
         """閾値の表記（"40px 以上" / 版 1 は "40px 超"）。"""
         return f"{th:g}px 以上" if self.height_ge else f"{th:g}px 超"
+
+    def need_text(self) -> str:
+        """比べる画像の条件の表記（"40px 以上" / 縦横比率を使ったときは "40px 以上・縦横比率 0.48 以上"）。メッセージ用。"""
+        aspect = "" if self.min_aspect is None else f"・縦横比率 {self.min_aspect:g} 以上"
+        return self.th_text(min(self.thresholds)) + aspect
 
     # ---- 画像ペア単位 ----
     def pair_view(self, si: int, ti: int) -> PairView:
@@ -193,6 +203,10 @@ def save_result(path: Path | str, res: ScoreResult) -> Path:
     meta = asdict(replace(res, blocks={}, **{f: None for f in _IMG_FIELDS}))
     for f in ("blocks",) + _IMG_FIELDS:
         meta.pop(f)
+    # 版を変えずに足した項目は、使ったときだけ書く（既定の設定の算出結果は、項目を知らない以前のツールでも読める）
+    for f, unset in (("min_aspect", None), ("target_text", "")):
+        if meta[f] == unset:
+            meta.pop(f)
     meta["thresholds"] = list(res.thresholds)
     meta["topk_pcts"] = [float(k) for k in res.topk_pcts]
     meta["block_keys"] = [[si, ti, int(b.n_src), int(b.n_src_rep)] for (si, ti), b in sorted(res.blocks.items())]

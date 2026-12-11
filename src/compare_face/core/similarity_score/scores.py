@@ -123,6 +123,25 @@ class Block:
     def pair_sims(self, i: int) -> np.ndarray:
         return self.sorted_sims[self.offsets[i]:self.offsets[i + 1]]
 
+    def restrict(self, keep_tracks, img_track: np.ndarray) -> "Block":
+        """検索先を keep_tracks（追跡IDの番号）だけにしたブロック。値は元のまま（追跡IDごとのスコアは検索先どうしで影響し合わない）。
+        img_track = 画像表の追跡ID（画像ペアの列を絞るのに使う）。類似度の行列は元のまま切り出すので、
+        検索先を絞って計算し直したとき（行列の形が変わり float32 の丸めがわずかに変わる）と違い、全追跡IDの値とビット単位で同じ。"""
+        keep_tracks = np.asarray(sorted(keep_tracks), np.int32)
+        idx = np.flatnonzero(np.isin(self.targets, keep_tracks))
+        segs = [self.sorted_sims[self.offsets[i]:self.offsets[i + 1]] for i in idx]
+        out = Block(n_src=self.n_src, n_src_rep=self.n_src_rep, targets=self.targets[idx], times=self.times[idx], n_tgt=self.n_tgt[idx],
+                    n_tgt_rep=self.n_tgt_rep[idx], max=self.max[idx], mean=self.mean[idx], median=self.median[idx], rep=self.rep[idx],
+                    sorted_sims=np.concatenate(segs).astype(np.float32) if segs else np.zeros(0, np.float32),
+                    offsets=np.concatenate([[0], np.cumsum(np.diff(self.offsets)[idx])]).astype(np.int64), src_img=self.src_img)
+        if len(self.pair_img):
+            col = np.isin(img_track[self.pair_img], keep_tracks)
+            out.pair_img = self.pair_img[col]
+            out.pair_mat = np.ascontiguousarray(self.pair_mat[:, col])
+        else:
+            out.pair_mat = np.zeros((len(self.src_img), 0), np.float32) if len(self.src_img) else self.pair_mat
+        return out
+
     def cumsums(self) -> np.ndarray:
         """検索先ごとの累積和（高い順に足したもの。float64）を連結したもの。Excel の上位k%平均の数式が参照する値。"""
         out = np.zeros(len(self.sorted_sims), np.float64)

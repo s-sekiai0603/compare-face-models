@@ -180,6 +180,132 @@ def test_result_round_trip(gallery, tmp_path):
         load_result(tmp_path / "none.npz")
 
 
+def test_min_aspect_excludes_narrow_faces(gallery, tmp_path):
+    """顔の縦横比率: 顔枠の横÷縦が下限未満の画像を、検索元・同一人物・他人のすべてで使わない（既定は使わない）。
+    テストの顔枠は幅 30px なので、高さ 70px の画像は 30/70 = 0.43 < 0.48、50px は 0.6。"""
+    base, _ = _calc(gallery, tmp_path, thresholds=(40.0,))
+    assert base.min_aspect is None and "縦横比率" not in base.adopt_text
+    assert base.counts == {"40": {"images": 11, "tracks": 4}}
+    res, path = _calc(gallery, tmp_path, thresholds=(40.0,), min_aspect=0.48)
+    labels = {i: t.label() for i, t in enumerate(res.tracks)}
+    assert res.tracks == base.tracks                                          # 追跡IDの番号は変わらない
+    # 40px 以上のうち 70px（横÷縦 0.43）を外す: 検索元 1 は 50px の 1 枚、2 は 50px の 1 枚、4 は無し、5 は 2 枚
+    assert res.counts == {"40": {"images": 4, "tracks": 3}}
+    blk = res.block(0, 0)
+    assert blk.n_src == 1 and {labels[int(t)]: int(n) for t, n in zip(blk.targets, blk.n_tgt)} == {"Cam2/v2/2": 1, "Cam2/v2/5": 2}
+    assert "縦横比率" in res.adopt_text and res.need_text() == "40px 以上・縦横比率 0.48 以上" and base.need_text() == "40px 以上"
+    # 画像表（画像ペアの画像）にも、縦横比率の下限以上の画像だけが入る
+    keep = np.array([30 / h >= 0.48 for h in res.img_height])
+    assert keep.all() and len(res.img_height) == 4                            # 画像表も条件を当てた後の画像だけ
+    back = load_result(path)
+    assert back.min_aspect == 0.48 and back.counts == res.counts
+    # ちょうど下限の画像は使う（以上）: 下限 0.6 なら 50px（30/50 = 0.6）を残す
+    res2, _ = _calc(gallery, tmp_path, thresholds=(40.0,), min_aspect=0.6)
+    assert res2.counts == {"40": {"images": 4, "tracks": 3}}
+    for bad in (0, -1, "abc", [0.5], {}):          # 設定ファイルの壊れた値（リストなど）も ValueError
+        with pytest.raises(ValueError, match="縦横比率"):
+            _calc(gallery, tmp_path, thresholds=(40.0,), min_aspect=bad)
+    # 画像がすべて縦横比率で外れる追跡IDは検索元にできない（ほかの検索元は算出する）
+    groups = [parse_group("Cam1|v1.mp4|1&Cam2|v2.mp4|2")]
+    models = (_MeanExtractor(), get_aligner("なし"))
+    res3, _ = run_score_calc(gallery, [TrackKey("Cam1", "v1", "4"), TrackKey("Cam1", "v1", "1")], groups, models=models,
+                             out_path=tmp_path / "a3.npz", min_aspect=0.48)
+    assert [s.label for s in res3.sources] == ["Cam1/v1/1"] and res3.skipped_sources == ["Cam1/v1/4"]
+    # 縦横比率で外れる画像は検索元の顔画像にもしない（特徴量の計算の前に止める。models を使うと AttributeError になる）
+    narrow = gallery / "run" / "Cam2" / "v2" / "2" / "20260311_121000_000_face.jpg"     # 高さ 70px
+    with pytest.raises(ValueError, match="縦横比率"):
+        run_score_calc(gallery, narrow, [], models=(object(), object()), out_path=tmp_path / "a4.npz", min_aspect=0.48)
+    # レポートのサマリに条件の行（使わないときは出さない）
+    for r, want in ((res, True), (base, False)):
+        out = tmp_path / f"aspect_{want}.xlsx"
+        write_score_report(out, r)
+        ws = openpyxl.load_workbook(out)["サマリ"]
+        heads = [ws.cell(i, 1).value for i in range(1, 40)]
+        assert ("顔の縦横比率" in heads) == want
+
+
+def _write_book(path, persons: dict[int, list[tuple[str, str, object]]]) -> None:
+    """検証用人物の一覧（1 シート = 1 人。B21 からの表）を書く。persons = 人物No → [(カメラID, 映像ファイル名, 追跡ID)]。"""
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    for no, rows in persons.items():
+        ws = wb.create_sheet(f"検証結果(№{no})")
+        for j, h in enumerate(["№", "人物", "カメラID", "時間", "映像ファイル名", "追跡ID"], 2):
+            ws.cell(21, j, h)
+        for i, (cam, video, tid) in enumerate(rows, 22):
+            for j, v in enumerate([i - 21, f"No{no}" if i == 22 else None, cam, "12:00", video, tid], 2):
+                ws.cell(i, j, v)
+    wb.save(path)
+
+
+def test_target_book_restricts_targets(gallery, tmp_path):
+    """Excel を対象にする: 検証用人物の一覧の追跡ID + 同一人物に入れた追跡IDだけを検索先にする（既定は全追跡ID）。
+    検索先の追跡IDの値は全追跡IDのときと同じ。画像数・追跡ID数・画像表は検索先（と検索元）の画像だけ。"""
+    from compare_face.core.similarity_score.person_book import PERSON_BOOK_NAME, person_book_path
+    book = person_book_path(gallery)
+    # 一覧: №1 = 検索元 1・他人 5・比較対象に無い 99（追跡ID 4 は一覧に無い）。同一人物の行（_calc）は 1・2・3・99
+    _write_book(book, {1: [("Cam1", "v1.mp4", 1), ("Cam2", "v2", "5"), ("Cam9", "x.mp4", 99)]})
+    base, _ = _calc(gallery, tmp_path, thresholds=(40.0,))
+    res, path = _calc(gallery, tmp_path, thresholds=(40.0,), target_book=book)
+    labels = {i: t.label() for i, t in enumerate(res.tracks)}
+    assert base.target_text == "" and res.tracks == base.tracks
+    b0, b1 = base.block(0, 0), res.block(0, 0)
+    assert {labels[int(t)] for t in b0.targets} == {"Cam2/v2/2", "Cam1/v1/4", "Cam2/v2/5"}
+    assert {labels[int(t)] for t in b1.targets} == {"Cam2/v2/2", "Cam2/v2/5"}           # 一覧に無い 4 は入らない（3 は 40px 未満）
+    keep = np.isin(b0.targets, b1.targets)
+    for f in ("max", "mean", "median", "rep", "n_tgt", "n_tgt_rep", "times"):          # 検索先の値は全追跡IDのときと同じ
+        assert np.array_equal(getattr(b0, f)[keep], getattr(b1, f)), f
+    assert b1.n_src == b0.n_src and res.sources[0].same == base.sources[0].same
+    assert res.counts == {"40": {"images": 8, "tracks": 3}} and base.counts == {"40": {"images": 11, "tracks": 4}}
+    # 全追跡IDで算出してから絞る: 画像表は全追跡IDのまま、画像ペアの列は検索先の画像だけ（類似度は全追跡IDのときと同じ）
+    assert len(res.img_height) == len(base.img_height) == 11
+    assert {labels[int(t)] for t in res.img_track[b1.pair_img]} == {"Cam2/v2/2", "Cam2/v2/5"}
+    assert np.array_equal(b1.pair_mat, b0.pair_mat[:, np.isin(base.img_track[b0.pair_img], b1.targets)])
+    t = res.target_text
+    # 一覧 3 件（1・5・99）+ 一覧に無い同一人物 2 件（2・3）。このうち 3（40px 未満）と 99（フォルダに無い）は入らない
+    assert PERSON_BOOK_NAME in t and "1 人の追跡ID（3 件）" in t and "それ以外の追跡ID（2 件）" in t and "このうち 2 件は" in t
+    assert load_result(path).target_text == t
+    # 使ったときだけファイルに書く（既定の設定の算出結果は、項目を知らない以前のツールでも読める）
+    meta = lambda p: json.loads(str(np.load(p)["meta"]))           # noqa: E731
+    assert "target_text" in meta(path) and "min_aspect" not in meta(path)
+    models = (_MeanExtractor(), get_aligner("なし"))
+    _, p0 = run_score_calc(gallery, TrackKey("Cam1", "v1", "1"), [], models=models, out_path=tmp_path / "t0.npz", thresholds=(40.0,))
+    assert not {"target_text", "min_aspect"} & set(meta(p0))
+    # 一覧に無い追跡IDも検索元にでき、ほかの検索元の検索先にもなる（役割によって追跡IDの扱いを変えない）
+    groups = [parse_group("Cam1|v1.mp4|1&Cam2|v2.mp4|2")]
+    r4, _ = run_score_calc(gallery, [TrackKey("Cam1", "v1", "4"), TrackKey("Cam1", "v1", "1")], groups, models=models,
+                           out_path=tmp_path / "t4.npz", thresholds=(40.0,), target_book=book)
+    assert r4.block(0, 0).n_src == 3 and {labels[int(x)] for x in r4.block(0, 0).targets} == {"Cam1/v1/1", "Cam2/v2/2", "Cam2/v2/5"}
+    assert {labels[int(x)] for x in r4.block(1, 0).targets} == {"Cam1/v1/4", "Cam2/v2/2", "Cam2/v2/5"}
+    # 検索元が顔画像のときは、人物A〜E ではなく「同一人物の追跡ID」を検索先に足す（人物A〜E の 4 は入らない）
+    img = gallery / "run" / "Cam1" / "v1" / "1" / "20260311_120030_000_face.jpg"      # 追跡ID 1 の 50px の画像
+    ri, _ = run_score_calc(gallery, img, [parse_group("Cam1|v1|4")], [TrackKey("Cam2", "v2", "2")], models=models,
+                           out_path=tmp_path / "ti.npz", thresholds=(40.0,), target_book=book)
+    assert {labels[int(x)] for x in ri.block(0, 0).targets} == {"Cam2/v2/2", "Cam2/v2/5"}
+    # 一覧が無い・追跡IDが無い・検索元自身しか無いときは、特徴量の計算の前に止める（models を使うと AttributeError になる）
+    boom = (object(), object())
+    with pytest.raises(ValueError, match="見つかりません"):
+        _calc(gallery, tmp_path, thresholds=(40.0,), target_book=tmp_path / "none.xlsx")
+    empty = tmp_path / "empty.xlsx"
+    _write_book(empty, {2: []})
+    with pytest.raises(ValueError, match="追跡IDがありません"):
+        _calc(gallery, tmp_path, thresholds=(40.0,), target_book=empty)
+    only = tmp_path / "only.xlsx"
+    _write_book(only, {1: [("Cam1", "v1", 1)]})
+    with pytest.raises(ValueError, match="検索元自身のほかに"):
+        run_score_calc(gallery, TrackKey("Cam1", "v1", "1"), [parse_group("Cam1|v1|1&Cam1|v1|3")], models=boom,
+                       out_path=tmp_path / "x.npz", thresholds=(40.0,), target_book=only)
+    # レポートのサマリに検索先の行、分布図の注記に検索先の範囲（全追跡IDのときはどちらも出さない）
+    for r, want in ((res, True), (base, False)):
+        out = tmp_path / f"book_{want}.xlsx"
+        write_score_report(out, r)
+        wb = openpyxl.load_workbook(out)
+        heads = [wb["サマリ"].cell(i, 1).value for i in range(1, 40)]
+        assert ("検索先" in heads) == want
+        text = " ".join(str(c.value) for ws in wb.worksheets for row in ws.iter_rows() for c in row if isinstance(c.value, str))
+        assert ("検索先は Excel の人物の追跡IDだけ" in text) == want
+
+
 def _sheet_xml(path, name):
     with zipfile.ZipFile(path) as z:
         wb = z.read("xl/workbook.xml").decode()

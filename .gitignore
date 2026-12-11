@@ -19,6 +19,8 @@ similarity_score_report_screen_setting.json
 # 検証エビデンス（Excel・抽出した顔画像。サイズが大きいため Git 管理外）
 reid_evidence/
 face_evidence/
+# リポジトリ直下に置いた検証結果の Excel（シート統合結果.xlsx・同一人物判別_統計分析レポート.xlsx など。サイズが大きいため Git 管理外）
+/*.xlsx
 # 改修前の外見識別(reid)版のソース（参照用に手元に残すだけ。Git 管理外）
 reid/
 .pytest_cache/

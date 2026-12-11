@@ -276,6 +276,13 @@ def _th_word(res: ScoreResult) -> str:
     return "以上の" if res.height_ge else "を超える"
 
 
+def _scope_note(res: ScoreResult) -> str:
+    """分布図の注記の「総追跡ID数」に足す条件（縦横比率を使った・検索先を Excel の人物に絞ったとき。どちらも無ければ空）。"""
+    parts = ([f"顔の縦横比率 {res.min_aspect:g} 未満の画像は使わない"] if res.min_aspect is not None else []) + \
+            (["検索先は Excel の人物の追跡IDだけ（サマリの「検索先」）"] if res.target_text else [])
+    return "。" + "。".join(parts) if parts else ""
+
+
 def _th_title(res: ScoreResult) -> str:
     """表題の閾値の書き方（1 通りなら「顔の高さ 40px 以上」、複数なら「顔画像のサイズ閾値ごと」）。"""
     return f"顔の高さ {res.th_text(res.thresholds[0])}" if len(res.thresholds) == 1 else "顔画像のサイズ閾値ごと"
@@ -510,7 +517,7 @@ class _Writer:
         notes = [f"スコア（{self.label(m)}）: {_note(m)}{k_note}",
                  ("列 = 顔の高さの閾値（40px の列を赤枠で囲む）。" if multi else "")
                  + f"顔の高さ: その高さ{w}画像だけを、検索元・同一人物・他人のすべてで使う。総追跡ID数 = その高さ{w}画像のある追跡ID"
-                 f"（検索元・同一人物を含む）。1 点 = 検索先の追跡ID 1 つ。横 = 追跡IDの登場時刻（{self.time_note()}）、縦 = スコア",
+                 f"（検索元・同一人物を含む{_scope_note(res)}）。1 点 = 検索先の追跡ID 1 つ。横 = 追跡IDの登場時刻（{self.time_note()}）、縦 = スコア",
                  "段 = 検索先が映ったカメラ。○ = そのカメラの他人の追跡IDの中でスコアが一番高いもの、破線 = そのスコア、点線 = そのカメラの他人すべての平均。"
                  "赤の縦の点線 = 検索元の追跡IDの時刻（自分とは比べないので点は無い）",
                  f"図の右 = そのカメラの統計（{self.label(m)}）と、{self.label(m)}の高い順の上位（同点は登場の早い順。顔画像はその追跡IDの"
@@ -721,8 +728,13 @@ class _Writer:
                 ("算出結果ファイル", self.result_path or "—"),
                 ("モデル", f"特徴量 {res.feature_model} / ランドマーク {res.landmark_model}"),
                 ("比較対象の画像数・追跡ID数", ths)]
+        if res.target_text:
+            info.append(("検索先", res.target_text + "（画像数・追跡ID数はこの範囲の数。検索元・同一人物を含む）"))
+        if res.min_aspect is not None:
+            info.append(("顔の縦横比率", f"顔枠の横÷縦が {res.min_aspect:g} 未満の画像は使わない（検索元・同一人物・他人のすべて。"
+                                       "画像数・追跡ID数はこの条件を当てた後の数）"))
         if res.missing:
-            info.append(("比較対象に無い追跡ID", "、".join(res.missing) + f"（{res.th_text(min(res.thresholds))}の採用画像が無いので、同一人物・検索元に入れていない）"))
+            info.append(("比較対象に無い追跡ID", "、".join(res.missing) + f"（{res.need_text()}の採用画像が無いので、同一人物・検索元に入れていない）"))
         return info
 
     def common_notes(self) -> list[tuple[str, str]]:
