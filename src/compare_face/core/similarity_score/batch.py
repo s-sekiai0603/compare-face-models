@@ -2,7 +2,7 @@ r"""類似スコアレポートを検索元ごとに別の Excel に出す（類
 
 算出画面で検索元の追跡IDを複数選ぶと、1 つの算出結果に検索元ごとの値が入る（それぞれ、その追跡ID 1 つだけを検索元にしたときと同じ値）。
 ここで検索元ごとの算出結果（ScoreResult.subset）にして、追跡ID単位（excel.py）/ 画像ペア単位（excel_pairs.py）の Excel を 1 つずつ書く。
-ファイル名 = 類似スコアレポート_[画像ペア_]<検索元>_<日時>.xlsx（日時は 1 回の出力で同じ）。
+ファイル名 = 類似スコアレポート_[画像ペア_]<検索元（カメラID_動画名_追跡ID）>_<日時>.xlsx（日時は 1 回の出力で同じ）。
 """
 from __future__ import annotations
 
@@ -21,11 +21,10 @@ def write_reports(out_dir: Path | str, res: ScoreResult, unit: str = "track", to
     戻り値: ([(ファイル, write_*_report の戻り値)]（検索元の順）, [飛ばした検索元の説明])"""
     out_dir = Path(out_dir)
     now = now or datetime.now()
-    tags = [source_tag(s) for s in res.sources]
     out: list[tuple[Path, dict]] = []
     skipped: list[str] = []
     for si, src in enumerate(res.sources):
-        tag = source_tag(src, with_video=tags.count(tags[si]) > 1)      # 同じカメラ・追跡IDが別の動画にもあれば動画名も入れる
+        tag = source_tag(src, with_video=True)      # 重複の有無にかかわらず動画名を入れる
         path = out_dir / report_filename(now, unit, tag)
         sub = res.subset(si)
         if unit == "pair" and sub.total_image_pairs() > excel_pairs.MAX_LIST_ROWS:

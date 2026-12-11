@@ -889,7 +889,7 @@ class _Writer:
             t = int(blk.targets[i])
             tr = res.tracks[t]
             red = t in same
-            cell = ws.cell(r, c0 + 1 + j, f"{rank}位 ID{tr.track_id}\n{self.ax.hms(times[i])}\n{v[i]:.3f}")
+            cell = ws.cell(r, c0 + 1 + j, f"{rank}位 ID{tr.track_id}\n{tr.video_name}\n{self.ax.hms(times[i])}\n{v[i]:.3f}")
             cell.alignment = Alignment(horizontal="center", vertical="bottom", wrap_text=True)
             cell.font = Font(size=9, bold=red, color=f"FF{ACCENT}" if red else None)
             self.place_face(ws, tmp, self.face_of.get(t), c0 + 1 + j, r)

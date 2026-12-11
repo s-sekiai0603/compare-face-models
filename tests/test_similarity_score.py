@@ -837,7 +837,8 @@ def test_side_top_lists_and_min(gallery, tmp_path):
             want = sorted(idx, key=lambda i: (-v[i], res.tracks[int(blk.targets[i])].first_time))
             got = [ws.cell(r, 11 + j).value for j in range(len(want))]
             assert [g.split("\n")[0] for g in got] == [f"{k + 1}位 ID{tid[i]}" for k, i in enumerate(want)]
-            assert [float(g.split("\n")[2]) for g in got] == pytest.approx([round(float(v[i]), 3) for i in want], abs=1e-9)
+            assert [float(g.split("\n")[-1]) for g in got] == pytest.approx([round(float(v[i]), 3) for i in want], abs=1e-9)
+            assert [g.split("\n")[1] for g in got] == [res.tracks[int(blk.targets[i])].video_name for i in want]     # 映像ファイル名
             assert ws.cell(r, 11 + len(want)).value is None
             for k, i in enumerate(want):                                     # 同一人物は赤
                 assert (ws.cell(r, 11 + k).font.color is not None and ws.cell(r, 11 + k).font.color.rgb == "FFE34948") == (tid[i] in same)
@@ -891,19 +892,19 @@ def test_select_sources_and_reports_per_source(gallery, tmp_path):
         assert res.sources[si] == one.sources[0]
     with pytest.raises(ValueError, match="1 つ以上"):
         run_score_calc(gallery, [], groups, models=models, out_path=tmp_path / "none.npz")
-    # 検索元ごとに別の Excel（名前 = 検索元のカメラ_追跡ID。日時は同じ）
+    # 検索元ごとに別の Excel（名前 = 検索元のカメラ_動画名_追跡ID。日時は同じ）
     from datetime import datetime
     now = datetime(2026, 12, 9, 13, 0, 0)
     for unit, head in (("track", "類似スコアレポート_"), ("pair", "類似スコアレポート_画像ペア_")):
         outs, skipped = write_reports(tmp_path / unit, res, unit, None, str(path), now=now)
         assert skipped == []
-        assert [p.name for p, _ in outs] == [f"{head}{t}_20261209_130000.xlsx" for t in ("Cam2_2", "Cam1_4", "Cam1_1")]
+        assert [p.name for p, _ in outs] == [f"{head}{t}_20261209_130000.xlsx" for t in (f"{s.camera_id}_{s.video_name}_{s.track_id}" for s in res.sources)]
         for (p, info), src in zip(outs, res.sources):
             wb = openpyxl.load_workbook(p)
             summ = wb["サマリ"]
             col_a = {summ.cell(r, 1).value for r in range(1, summ.max_row + 1)}
             assert src.label in col_a and not ({s.label for s in res.sources} - {src.label}) & col_a     # ほかの検索元は入らない
-    # 同じカメラ・追跡IDが別の動画にもあるときは、ファイル名に動画名も入れる
+    # 同じカメラ・追跡IDが別の動画にもあるときも、動画名で区別される
     _track(gallery, "Cam1", "v9", 4, (90, 90, 90), [70, 70], start=58)
     res2, _ = run_score_calc(gallery, [TrackKey("Cam1", "v1", "4"), TrackKey("Cam1", "v9", "4")], groups, models=models,
                              out_path=tmp_path / "dup.npz")
@@ -948,7 +949,7 @@ def test_per_source_files_review_fixes(gallery, tmp_path, monkeypatch):
     big = sizes.index(max(sizes))
     outs, skipped = write_reports(tmp_path / "p", res, "pair")
     assert len(outs) == 1 and len(skipped) == 1 and skipped[0].startswith(res.sources[big].label)
-    assert outs[0][0].name.startswith("類似スコアレポート_画像ペア_" + ("Cam2_5" if big == 0 else "Cam1_1"))
+    assert outs[0][0].name.startswith("類似スコアレポート_画像ペア_" + (lambda s: f"{s.camera_id}_{s.video_name}_{s.track_id}")(res.sources[1 - big]))
 
 
 def test_image_source_below_threshold_not_shown(gallery, tmp_path):
