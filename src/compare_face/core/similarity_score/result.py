@@ -173,7 +173,7 @@ class ScoreResult:
 
 
 def source_tag(src: SourceInfo, with_video: bool = False) -> str:
-    """ファイル名に入れる検索元（"Cam3_29" / 同じカメラ・追跡IDが別の動画にもあるときは "Cam3_20260311120205_29" / 画像は "画像_xxx_face"）。"""
+    """ファイル名に入れる検索元（with_video=False は "Cam3_29" / True は "Cam3_20260311120205_29" / 画像は "画像_xxx_face"）。"""
     import re
     if src.kind == "track":
         parts = [src.camera_id] + ([src.video_name] if with_video else []) + [src.track_id]
