@@ -108,27 +108,48 @@ def _safe_name(s: str) -> str:
     return "".join("_" if c in '\\/:*?"<>|' else c for c in str(s))
 
 
-def dump_source_faces_dir(pool: list[GalleryEntry], sources: list[SourceInfo], tracks: list[TrackInfo],
-                          gal_track: np.ndarray, base: Path | None = None) -> Path:
-    """検索元（追跡ID）の特徴量抽出に使った顔画像（pool = 採用基準・顔の高さを通った画像）を
-    debug\\debug_pic\\(タイムスタンプ)\\(カメラID)_(映像ファイル)_(追跡ID) にコピーする。戻り値: タイムスタンプのフォルダ。
-    検索元が顔画像 1 枚のとき（追跡IDではない）は、その画像を同じ命名のフォルダにコピーする。"""
+def dump_faces_dir(pool: list[GalleryEntry], sources: list[SourceInfo], tracks: list[TrackInfo],
+                   gal_track: np.ndarray, all_keys: list[TrackKey] | None = None, min_height: float | None = None,
+                   base: Path | None = None) -> Path:
+    r"""検索元・検索対象の特徴量抽出に使った顔画像（pool = 採用基準・顔の高さを通った画像）を
+    debug\debug_pic\(タイムスタンプ)\(カメラID)_(映像ファイル)_(追跡ID) にコピーする。戻り値: タイムスタンプのフォルダ。
+    まったく同じ画像（参照元のファイルが同じ）は 1 回だけ出す。検索元の顔画像（1 枚）が比較対象の画像なら、その追跡IDの画像として
+    出す済みなので出さず、比較対象に無い画像だけ画像名のフォルダに出す。
+    あわせて debug\debug_pic\(タイムスタンプ).log に 全追跡IDの個数・有効な顔画像が 1 件でもある追跡IDの数・有効な顔画像の数・
+    追跡IDごとの有効な顔画像の数を書く（有効 = 採用基準と顔の高さを通り、特徴量抽出に使った画像。all_keys = old・全角フォルダを除く全追跡ID）。"""
     root = (base or PROJECT_ROOT / "debug" / "debug_pic") / datetime.now().strftime("%Y%m%d_%H%M%S")
-    for s in sources:
-        if s.kind == "track" and s.track is not None:
-            t = tracks[s.track]
-            files = [e.face_path for e, ti in zip(pool, gal_track) if ti == s.track]
-        elif s.kind == "image" and s.image_path:
-            t = tracks[s.track] if s.track is not None else None
-            files = [Path(s.image_path)]
-        else:
-            continue
-        name = _safe_name(f"{t.camera_id}_{t.video_name}_{t.track_id}") if t else _safe_name(Path(s.image_path).stem)
-        out = root / name
-        out.mkdir(parents=True, exist_ok=True)
-        for f in files:
-            shutil.copy2(f, out / f.name)
     root.mkdir(parents=True, exist_ok=True)
+    done: set[Path] = set()
+
+    def copy(f: Path, folder: str) -> None:
+        key = f.resolve()
+        if key in done:
+            return
+        done.add(key)
+        out = root / _safe_name(folder)
+        out.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(f, out / f.name)
+
+    for e, ti in zip(pool, gal_track):
+        t = tracks[int(ti)]
+        copy(e.face_path, f"{t.camera_id}_{t.video_name}_{t.track_id}")
+    for s in sources:
+        if s.kind == "image" and s.image_path and s.track is None:
+            copy(Path(s.image_path), Path(s.image_path).stem)
+    counts: dict[TrackKey, int] = {k: 0 for k in (all_keys or [])}
+    for ti in gal_track:
+        t = tracks[int(ti)]
+        k = TrackKey(t.camera_id, t.video_name, t.track_id)
+        counts[k] = counts.get(k, 0) + 1
+    lines = [f"作成日時: {datetime.now():%Y/%m/%d %H:%M:%S}",
+             f"有効な顔画像の条件: 採用基準を通り、顔の高さ {min_height:g}px 以上（特徴量抽出に使った画像）" if min_height is not None
+             else "有効な顔画像の条件: 採用基準を通り、顔の高さの閾値を通った画像（特徴量抽出に使った画像）",
+             f"全追跡IDの個数: {len(counts)}",
+             f"有効な顔画像が 1 件でもある追跡IDの数: {sum(1 for n in counts.values() if n > 0)}",
+             f"有効な顔画像の数: {len(gal_track)}",
+             "追跡IDごとの有効な顔画像の数:"]
+    lines += [f"  {k.camera_id}_{k.video_name}_{k.track_id}: {n}" for k, n in sorted(counts.items(), key=lambda kv: (kv[0].camera_id, kv[0].video_name, kv[0].track_id))]
+    root.with_name(root.name + ".log").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return root
 
 
@@ -138,7 +159,7 @@ def run_score_calc(gallery_dir: Path | str, source: TrackKey | Path | str, group
                    progress=lambda s: None, models=None, out_path: Path | str | None = None,
                    thresholds: tuple = THRESHOLDS, min_aspect: float | None = None,
                    target_book: Path | str | None = None,
-                   dump_source_faces: bool = False) -> tuple[ScoreResult, Path]:
+                   dump_faces: bool = False) -> tuple[ScoreResult, Path]:
     """source = 検索元の追跡ID（TrackKey）、その一覧（list[TrackKey]。選んだ順に 1 つずつ検索元にする）、または顔画像のパス。
     検索元ごとの値は、その追跡ID 1 つだけを検索元にしたとき（類似確率と同じ使い方）と同じ（検索元どうしは混ざらない）。
     groups = 同一人物の追跡ID情報（1 行 1 名）。検索元が追跡IDのときは、検索元を含む行の追跡IDを同一人物（赤）にする。
@@ -300,10 +321,10 @@ def run_score_calc(gallery_dir: Path | str, source: TrackKey | Path | str, group
                                   image_path=str(source), time=entry_seconds(src), same=same))
         src_imgs.append((q_emb, np.array([entry_seconds(src)]), np.array([_height(src)]), np.array([pool_index.get(id(src), -1)])))
 
-    if dump_source_faces:
-        progress("検索元の顔画像を出力中…")
-        dump_dir = dump_source_faces_dir(pool, sources, tracks, gal_track)
-        progress(f"検索元の顔画像を出力しました: {dump_dir}")
+    if dump_faces:
+        progress("検索元・検索対象の顔画像を出力中…")
+        dump_dir = dump_faces_dir(pool, sources, tracks, gal_track, sorted({entry_key(e) for e in allow}, key=lambda k: (k.camera_id, k.video_name, k.track_id)), min(thresholds))
+        progress(f"検索元・検索対象の顔画像を出力しました: {dump_dir}")
 
     blocks: dict[tuple[int, int], Block] = {}
     counts: dict[str, dict] = {}

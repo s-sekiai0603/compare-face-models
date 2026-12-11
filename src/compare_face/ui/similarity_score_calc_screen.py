@@ -269,8 +269,8 @@ class SimilarityScoreCalcScreen(QWidget):
         prow.addWidget(QLabel(f"顔の高さ: {' / '.join(f'{t:g}' for t in THRESHOLDS)}px 以上の画像（検索元・同一人物・他人のすべてに当てる。類似確率と同じ）"))
         prow.addStretch()
         root.addLayout(prow)
-        self.dump_check = QCheckBox("検索元の顔画像出力（特徴量抽出に使った顔画像を debug\\debug_pic\\(タイムスタンプ)\\(カメラID)_(映像ファイル)_(追跡ID) に出す）")
-        self.dump_check.setChecked(bool(self.settings.get("dump_source_faces")))
+        self.dump_check = QCheckBox("検索元・検索対象顔画像出力（特徴量抽出に使った検索元・検索対象の顔画像を debug\\debug_pic\\(タイムスタンプ)\\(カメラID)_(映像ファイル)_(追跡ID) に出す）")
+        self.dump_check.setChecked(bool(self.settings.get("dump_faces")))
         root.addWidget(self.dump_check)
 
         # 顔の縦横比率（顔枠の横÷縦）: チェックを入れると下限を入れられる（既定は使わない・下限 0.48）
@@ -608,7 +608,7 @@ class SimilarityScoreCalcScreen(QWidget):
                              group_input="text" if self.rb_text.isChecked() else "select", source_mode="image" if image_mode else "track",
                              source_tracks=self._checked_texts(), source_image=self.image_edit.text(), same_line=self.same_edit.text(),
                              topk_pcts=list(ks), merge_sec=merge_sec, min_aspect_on=aspect_on, target_book_on=book_on,
-                             dump_source_faces=self.dump_check.isChecked())
+                             dump_faces=self.dump_check.isChecked())
         if min_aspect is not None:
             self.settings["min_aspect"] = min_aspect
         save_similarity_score_calc_settings(self.settings)
@@ -616,7 +616,7 @@ class SimilarityScoreCalcScreen(QWidget):
 
         def work(progress):
             return run_score_calc(d, src, groups, same, False, ks, merge_sec, progress, min_aspect=min_aspect, target_book=target_book,
-                              dump_source_faces=dump)
+                              dump_faces=dump)
 
         for b in (self.btn_calc, self.btn_back):
             b.setEnabled(False)
