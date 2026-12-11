@@ -11,11 +11,13 @@ CVLFace × RetinaFace-R50（類似確率と同じ）で出し、検索元 × 顔
 from __future__ import annotations
 
 import os
+import shutil
 from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 
+from ..common.settings import PROJECT_ROOT
 from ..report.cache import EmbeddingCache
 from ..report.gallery import GalleryEntry, entry_seconds, in_excluded_dir, load_entry, scan_gallery
 from ..report.gate import apply_gate_filter
@@ -69,11 +71,39 @@ def _image_source(path: Path, gallery_dir: Path, scanned: list[GalleryEntry], ke
     return e0, None
 
 
+def _safe_name(s: str) -> str:
+    return "".join("_" if c in '\\/:*?"<>|' else c for c in str(s))
+
+
+def dump_source_faces_dir(pool: list[GalleryEntry], sources: list[SourceInfo], tracks: list[TrackInfo],
+                          gal_track: np.ndarray, base: Path | None = None) -> Path:
+    """検索元（追跡ID）の特徴量抽出に使った顔画像（pool = 採用基準・顔の高さを通った画像）を
+    debug\\debug_pic\\(タイムスタンプ)\\(カメラID)_(映像ファイル)_(追跡ID) にコピーする。戻り値: タイムスタンプのフォルダ。
+    検索元が顔画像 1 枚のとき（追跡IDではない）は、その画像を同じ命名のフォルダにコピーする。"""
+    root = (base or PROJECT_ROOT / "debug" / "debug_pic") / datetime.now().strftime("%Y%m%d_%H%M%S")
+    for s in sources:
+        if s.kind == "track" and s.track is not None:
+            t = tracks[s.track]
+            files = [e.face_path for e, ti in zip(pool, gal_track) if ti == s.track]
+        elif s.kind == "image" and s.image_path:
+            t = tracks[s.track] if s.track is not None else None
+            files = [Path(s.image_path)]
+        else:
+            continue
+        name = _safe_name(f"{t.camera_id}_{t.video_name}_{t.track_id}") if t else _safe_name(Path(s.image_path).stem)
+        out = root / name
+        out.mkdir(parents=True, exist_ok=True)
+        for f in files:
+            shutil.copy2(f, out / f.name)
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
 def run_score_calc(gallery_dir: Path | str, source: TrackKey | Path | str, groups: list[list[TrackKey]] | None = None,
                    same_line_keys: list[TrackKey] | None = None, all_sources: bool = False,
                    topk_pcts=DEFAULT_TOPK_PCTS, merge_sec: float = DEFAULT_MERGE_SEC,
                    progress=lambda s: None, models=None, out_path: Path | str | None = None,
-                   thresholds: tuple = THRESHOLDS) -> tuple[ScoreResult, Path]:
+                   thresholds: tuple = THRESHOLDS, dump_source_faces: bool = False) -> tuple[ScoreResult, Path]:
     """source = 検索元の追跡ID（TrackKey）、その一覧（list[TrackKey]。選んだ順に 1 つずつ検索元にする）、または顔画像のパス。
     検索元ごとの値は、その追跡ID 1 つだけを検索元にしたとき（類似確率と同じ使い方）と同じ（検索元どうしは混ざらない）。
     groups = 同一人物の追跡ID情報（1 行 1 名）。検索元が追跡IDのときは、検索元を含む行の追跡IDを同一人物（赤）にする。
@@ -188,6 +218,11 @@ def run_score_calc(gallery_dir: Path | str, source: TrackKey | Path | str, group
                                   track_id=t.track_id if t else "", video_name=t.video_name if t else "",
                                   image_path=str(source), time=entry_seconds(src), same=same))
         src_imgs.append((q_emb, np.array([entry_seconds(src)]), np.array([_height(src)]), np.array([pool_index.get(id(src), -1)])))
+
+    if dump_source_faces:
+        progress("検索元の顔画像を出力中…")
+        dump_dir = dump_source_faces_dir(pool, sources, tracks, gal_track)
+        progress(f"検索元の顔画像を出力しました: {dump_dir}")
 
     blocks: dict[tuple[int, int], Block] = {}
     counts: dict[str, dict] = {}

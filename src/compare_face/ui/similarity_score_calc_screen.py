@@ -12,7 +12,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView, QButtonGroup, QComboBox, QDoubleSpinBox, QFileDialog, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
+    QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
     QFrame, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QRadioButton, QScrollArea, QTableWidget, QTableWidgetItem, QVBoxLayout,
     QWidget,
 )
@@ -269,6 +269,9 @@ class SimilarityScoreCalcScreen(QWidget):
         prow.addWidget(QLabel(f"顔の高さ: {' / '.join(f'{t:g}' for t in THRESHOLDS)}px 以上の画像（検索元・同一人物・他人のすべてに当てる。類似確率と同じ）"))
         prow.addStretch()
         root.addLayout(prow)
+        self.dump_check = QCheckBox("検索元の顔画像出力（特徴量抽出に使った顔画像を debug\\debug_pic\\(タイムスタンプ)\\(カメラID)_(映像ファイル)_(追跡ID) に出す）")
+        self.dump_check.setChecked(bool(self.settings.get("dump_source_faces")))
+        root.addWidget(self.dump_check)
 
         row = QHBoxLayout()
         self.btn_calc = QPushButton("算出")
@@ -559,11 +562,12 @@ class SimilarityScoreCalcScreen(QWidget):
                              person_nos=[cb.currentData() for cb in self.person_no_combos],
                              group_input="text" if self.rb_text.isChecked() else "select", source_mode="image" if image_mode else "track",
                              source_tracks=self._checked_texts(), source_image=self.image_edit.text(), same_line=self.same_edit.text(),
-                             topk_pcts=list(ks), merge_sec=merge_sec)
+                             topk_pcts=list(ks), merge_sec=merge_sec, dump_source_faces=self.dump_check.isChecked())
         save_similarity_score_calc_settings(self.settings)
+        dump = self.dump_check.isChecked()
 
         def work(progress):
-            return run_score_calc(d, src, groups, same, False, ks, merge_sec, progress)
+            return run_score_calc(d, src, groups, same, False, ks, merge_sec, progress, dump_source_faces=dump)
 
         for b in (self.btn_calc, self.btn_back):
             b.setEnabled(False)

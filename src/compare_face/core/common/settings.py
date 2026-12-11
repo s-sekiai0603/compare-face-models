@@ -286,6 +286,7 @@ SIMILARITY_SCORE_CALC_DEFAULTS = {
     "source_tracks": [],      # 検索元の追跡ID（チェックしたもの。1 つずつ検索元にし、レポートは検索元ごとに別のファイル）
     "topk_pcts": [50.0, 75.0, 90.0],   # 上位k%平均の k（3 つ）
     "merge_sec": 1.5,         # 代表ベクトルのマージ単位(秒)
+    "dump_source_faces": False,   # 検索元の顔画像出力（算出時、特徴量抽出に使った検索元の顔画像を debug\debug_pic\(タイムスタンプ)\ に出す）
     "last_result": "",        # 最後に保存した算出結果（レポート出力画面の既定）
 }
 SIMILARITY_SCORE_REPORT_SETTINGS_PATH = PROJECT_ROOT / "similarity_score_report_screen_setting.json"
