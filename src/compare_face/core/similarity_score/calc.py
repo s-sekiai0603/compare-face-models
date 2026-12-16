@@ -32,6 +32,7 @@ from ..report.pipeline import _stats_note, embed_entries
 from ..report.query_set import match_originals
 from ..similarity_prob.compute import FEATURE_MODEL, LANDMARK_MODEL, load_models
 from ..similarity_prob.spec import ADOPT_GATE, TrackKey, entry_key, format_groups, in_fullwidth_dir
+from .mask import masked_profile_ids
 from .person_book import read_person_book
 from .result import ScoreResult, SourceInfo, TrackInfo, default_result_path, save_result
 from .scores import DEFAULT_MERGE_SEC, DEFAULT_TOPK_PCTS, THRESHOLDS, Block, check_topk_pcts, compute_block
@@ -39,14 +40,19 @@ from .scores import DEFAULT_MERGE_SEC, DEFAULT_TOPK_PCTS, THRESHOLDS, Block, che
 DEFAULT_MIN_ASPECT = 0.48         # 顔の縦横比率（顔枠の 横÷縦）の下限の既定（画面でチェックを入れたときの初期値）
 
 
-def adopt_text(thresholds=THRESHOLDS, min_aspect: float | None = None) -> str:
+MASK_PROFILE_TEXT = ("マスク着用の横顔画像（両目のランドマークが両方は検出されていない画像のうち、マスク判定モデル "
+                     "models\\det_mask\\det_mask.pt でマスク着用と判定した画像）は使わない")
+
+
+def adopt_text(thresholds=THRESHOLDS, min_aspect: float | None = None, exclude_masked_profile: bool = False) -> str:
     th = " / ".join(f"{t:g}" for t in thresholds)
     height = f"{th}px 以上の画像だけを使い（類似確率と同じ）" if len(thresholds) == 1 else f"列の閾値（{th}px 以上の画像）で"
     aspect = "" if min_aspect is None else f"顔の縦横比率（顔枠の横÷縦）は {min_aspect:g} 以上の画像だけを使い、"
     recorded = "顔の高さ" if min_aspect is None else "顔の高さ・幅"
     return (f"{ADOPT_GATE.describe()}（類似確率と同じ）。顔の高さは {height}、{aspect}"
             f"検索元・同一人物・他人の画像のすべてに同じ条件を当てる。{recorded}が記録されていない画像は通ったとみなす。"
-            "old フォルダと、顔画像の直上のフォルダ名に全角文字を含む画像は使わない（類似確率と同じ）")
+            "old フォルダと、顔画像の直上のフォルダ名に全角文字を含む画像は使わない（類似確率と同じ）"
+            + (f"。{MASK_PROFILE_TEXT}" if exclude_masked_profile else ""))
 
 
 ADOPT_TEXT = adopt_text()
@@ -159,7 +165,7 @@ def run_score_calc(gallery_dir: Path | str, source: TrackKey | Path | str, group
                    progress=lambda s: None, models=None, out_path: Path | str | None = None,
                    thresholds: tuple = THRESHOLDS, min_aspect: float | None = None,
                    target_book: Path | str | None = None,
-                   dump_faces: bool = False) -> tuple[ScoreResult, Path]:
+                   dump_faces: bool = False, exclude_masked_profile: bool = False) -> tuple[ScoreResult, Path]:
     """source = 検索元の追跡ID（TrackKey）、その一覧（list[TrackKey]。選んだ順に 1 つずつ検索元にする）、または顔画像のパス。
     検索元ごとの値は、その追跡ID 1 つだけを検索元にしたとき（類似確率と同じ使い方）と同じ（検索元どうしは混ざらない）。
     groups = 同一人物の追跡ID情報（1 行 1 名）。検索元が追跡IDのときは、検索元を含む行の追跡IDを同一人物（赤）にする。
@@ -169,6 +175,8 @@ def run_score_calc(gallery_dir: Path | str, source: TrackKey | Path | str, group
     min_aspect = 顔の縦横比率（顔枠の 横÷縦）の下限。これ未満の画像は検索元・同一人物・他人のすべてで使わない（None = 使わない）。
     target_book = 検証用人物の一覧（Excel）のパス。渡すと、その一覧の追跡IDと、検索元・同一人物（追跡IDなら groups、
     顔画像なら same_line_keys）の追跡IDだけを検索先にする（None = 比較対象フォルダの全追跡ID）。
+    exclude_masked_profile = True なら、マスク着用の横顔画像（両目のランドマークが両方は検出されていない かつ マスク判定モデルで
+    マスク着用）を不採用（算出対象外）にする（検索元・同一人物・他人のすべて）。
     戻り値: (算出結果, 保存したファイル)"""
     gallery_dir = Path(gallery_dir)
     if not gallery_dir.is_dir():
@@ -186,9 +194,12 @@ def run_score_calc(gallery_dir: Path | str, source: TrackKey | Path | str, group
         if not book_keys:
             raise ValueError(f"検証用人物の一覧（{Path(target_book).name}）に追跡IDがありません")
 
+    masked_ids: set[int] = set()         # マスク着用の横顔として不採用にする画像（id(entry)）
+
     def fits(e: GalleryEntry) -> bool:
-        """比べる画像か（顔の高さが一番低い閾値以上、縦横比率を使うときはその下限以上）。"""
-        return _height(e) >= min(thresholds) and (min_aspect is None or _aspect(e) >= min_aspect)
+        """比べる画像か（顔の高さが一番低い閾値以上、縦横比率を使うときはその下限以上、マスク着用の横顔でない）。"""
+        return (_height(e) >= min(thresholds) and (min_aspect is None or _aspect(e) >= min_aspect)
+                and id(e) not in masked_ids)
 
     progress("比較対象フォルダを走査中…")
     # 類似確率（TrackIndex）と同じく、顔画像の直上のフォルダ名に全角文字を含む画像は比較対象外
@@ -198,6 +209,11 @@ def run_score_calc(gallery_dir: Path | str, source: TrackKey | Path | str, group
     used = [e for e in allow if e.used]
     if not used:
         raise ValueError("比較対象フォルダに採用できる顔画像がありません")
+    if exclude_masked_profile:      # 両目が両方は検出されていない画像だけをマスク判定する（判定は顔の高さ・縦横比率で絞ってから）
+        cand = [e for e in used if _height(e) >= min(thresholds) and (min_aspect is None or _aspect(e) >= min_aspect)]
+        progress("マスク着用の横顔画像を判定中…")
+        masked_ids = masked_profile_ids(cand, lambda i, n: progress(f"マスク着用の横顔画像を判定中… ({i}/{n})"))
+        progress(f"マスク着用の横顔画像として不採用: {len(masked_ids)} 枚")
     keys = sorted({entry_key(e) for e in used})
     key_index = {k: i for i, k in enumerate(keys)}
     first: dict[int, float] = {}
@@ -211,7 +227,7 @@ def run_score_calc(gallery_dir: Path | str, source: TrackKey | Path | str, group
     # （縦横比率を使うときは、その下限以上の画像があること）
     usable = {entry_key(e) for e in used if fits(e)}
     aspect_need = "" if min_aspect is None else f"・縦横比率 {min_aspect:g} 以上"
-    need = f"顔の高さ {min(thresholds):g}px 以上{aspect_need}の採用画像"          # メッセージ用
+    need = f"顔の高さ {min(thresholds):g}px 以上{aspect_need}{'・マスク着用の横顔でない' if exclude_masked_profile else ''}の採用画像"          # メッセージ用
     # 検索元の追跡IDが 1 つも使えないなら、時間のかかる特徴量の計算の前に止める
     image_mode = not isinstance(source, (TrackKey, list, tuple))
     picks0 = [] if image_mode else [source] if isinstance(source, TrackKey) else list(source)
@@ -225,6 +241,8 @@ def run_score_calc(gallery_dir: Path | str, source: TrackKey | Path | str, group
         if min_aspect is not None and _aspect(img_src[0]) < min_aspect:
             raise ValueError(f"検索元の顔画像は顔の縦横比率（顔枠の横÷縦 {_aspect(img_src[0]):.3f}）が {min_aspect:g} 未満です。"
                              "比較対象で使わない画像は検索元にしません")
+        if exclude_masked_profile and masked_profile_ids([img_src[0]]):
+            raise ValueError("検索元の顔画像はマスク着用の横顔画像（不採用）です。比較対象で使わない画像は検索元にしません")
 
     # 検索先を Excel の人物にするとき: 一覧の追跡ID + 同一人物・検索元に入れた追跡ID（同一人物の順位を出すので一覧に無くても入れる。
     # 検索元の追跡IDは、ほかの検索元の検索先にもする = 役割によって追跡IDの扱いを変えない）。顔画像のときの同一人物は same_line_keys
@@ -348,7 +366,7 @@ def run_score_calc(gallery_dir: Path | str, source: TrackKey | Path | str, group
             blocks[(si, ti)] = b if tgt_idx is None else b.restrict(tgt_idx, gal_track)
 
     res = ScoreResult(gallery_dir=str(gallery_dir), created=datetime.now().strftime("%Y/%m/%d %H:%M:%S"),
-                      feature_model=FEATURE_MODEL, landmark_model=LANDMARK_MODEL, adopt_text=adopt_text(thresholds, min_aspect),
+                      feature_model=FEATURE_MODEL, landmark_model=LANDMARK_MODEL, adopt_text=adopt_text(thresholds, min_aspect, exclude_masked_profile),
                       topk_pcts=topk_pcts, merge_sec=float(merge_sec), thresholds=thresholds, min_aspect=min_aspect,
                       target_text=target_text, tracks=tracks,
                       sources=sources, groups_text=format_groups(groups), same_text=same_text, counts=counts,

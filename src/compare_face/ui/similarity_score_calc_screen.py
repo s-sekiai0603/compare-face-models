@@ -288,6 +288,12 @@ class SimilarityScoreCalcScreen(QWidget):
         arow.addStretch()
         root.addLayout(arow)
 
+        self.mask_check = QCheckBox("マスク着用の横顔画像を不採用（両目のランドマークが両方は検出されていない かつ マスク着用の顔画像を使わない）")
+        self.mask_check.setChecked(bool(self.settings.get("exclude_masked_profile")))
+        self.mask_check.setToolTip("オン: 両目のランドマークが両方とも / 片方検出されていない画像のうち、models\\det_mask\\det_mask.pt の判定で"
+                                   "マスクを着用している画像を、検索元・同一人物・他人のすべてで算出対象外にする")
+        root.addWidget(self.mask_check)
+
         # 検索先: チェックを入れると Excel（検証用人物の一覧）の人物の追跡IDだけ（既定は比較対象フォルダの全追跡ID）
         trow = QHBoxLayout()
         self.book_check = QCheckBox(f"Excel を対象にする（検索先を「{PERSON_BOOK_NAME}」の人物の追跡IDだけにする）")
@@ -608,15 +614,16 @@ class SimilarityScoreCalcScreen(QWidget):
                              group_input="text" if self.rb_text.isChecked() else "select", source_mode="image" if image_mode else "track",
                              source_tracks=self._checked_texts(), source_image=self.image_edit.text(), same_line=self.same_edit.text(),
                              topk_pcts=list(ks), merge_sec=merge_sec, min_aspect_on=aspect_on, target_book_on=book_on,
-                             dump_faces=self.dump_check.isChecked())
+                             dump_faces=self.dump_check.isChecked(), exclude_masked_profile=self.mask_check.isChecked())
         if min_aspect is not None:
             self.settings["min_aspect"] = min_aspect
         save_similarity_score_calc_settings(self.settings)
         dump = self.dump_check.isChecked()
+        mask_off = self.mask_check.isChecked()
 
         def work(progress):
             return run_score_calc(d, src, groups, same, False, ks, merge_sec, progress, min_aspect=min_aspect, target_book=target_book,
-                              dump_faces=dump)
+                              dump_faces=dump, exclude_masked_profile=mask_off)
 
         for b in (self.btn_calc, self.btn_back):
             b.setEnabled(False)

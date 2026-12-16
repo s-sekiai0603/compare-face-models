@@ -287,6 +287,7 @@ SIMILARITY_SCORE_CALC_DEFAULTS = {
     "topk_pcts": [50.0, 75.0, 90.0],   # 上位k%平均の k（3 つ）
     "merge_sec": 1.5,         # 代表ベクトルのマージ単位(秒)
     "dump_faces": False,   # 検索元・検索対象顔画像出力（算出時、特徴量抽出に使った顔画像を debug\debug_pic\(タイムスタンプ)\ に出す）
+    "exclude_masked_profile": False,   # マスク着用の横顔画像（両目のランドマークが両方は検出されていない かつ マスク着用）を不採用にするか
     "min_aspect_on": False,   # 顔の縦横比率（顔枠の横÷縦）を使うか（既定は使わない）
     "min_aspect": 0.48,       # 顔の縦横比率の下限（これ未満の顔画像を使わない。チェックを入れたときだけ使う）
     "target_book_on": False,  # 検索先を Excel（検証用人物の洗い出し【統合】.xlsx）の人物の追跡IDだけにするか（既定は全追跡ID）

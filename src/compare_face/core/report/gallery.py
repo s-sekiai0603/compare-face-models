@@ -67,6 +67,7 @@ class GalleryEntry:
     excluded_reason: str = ""          # クエリ自動選別で外した理由（空なら使用）
     foot_xy: list | None = None        # 足元の点 [x, y]（フレーム座標。json の foot_xy。古い抽出結果は None）
     fisheye_lambda: float | None = None  # 魚眼補正して抽出した結果なら補正の λ（座標・画像は補正後のフレーム）。None = 未補正（古い抽出結果を含む）
+    eyes_detected: int | None = None   # 骨格 keypoints（COCO-17）の左目(1)・右目(2)のうち信頼度 KP_CONF_TH 以上の数（0〜2）。骨格の記録が無ければ None
     distance_m: float | None = None    # カメラ設定ファイルから算出した、カメラ直下から足元までの距離(m)（顔サイズ別精度検証のレポート用）
 
     @property
@@ -139,6 +140,17 @@ def _shoulder_reverse(im: dict) -> float | None:
     return (rs["x"] - ls["x"]) / (box[3] - box[1])
 
 
+def _eyes_detected(im: dict) -> int | None:
+    """keypoints（COCO-17）の左目(1)・右目(2)のうち検出されている（信頼度 KP_CONF_TH 以上）数。keypoints が無ければ None。"""
+    kp = im.get("keypoints")
+    if not kp or len(kp) < 3:
+        return None
+    try:
+        return sum(1 for i in (1, 2) if float(kp[i]["conf"]) >= KP_CONF_TH)
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 def _make_entry(face: Path, cache: _TrackMetaCache) -> GalleryEntry | None:
     m = _FACE_RE.match(face.name)
     if not m:
@@ -178,6 +190,7 @@ def _make_entry(face: Path, cache: _TrackMetaCache) -> GalleryEntry | None:
         face_visible=im.get("face_visible"),
         crop_min_side=im.get("crop_min_side"),
         shoulder_reverse=_shoulder_reverse(im),
+        eyes_detected=_eyes_detected(im),
         invalid=bool(im.get("invalid", False)),
         invalid_reason=im.get("invalid_reason") or "",
         foot_xy=im.get("foot_xy"),
